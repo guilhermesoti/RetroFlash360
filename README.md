@@ -17,6 +17,8 @@ Lizard Toolbox **sem PortIO, sem Windows XP e sem driver antigo**.
 | **Casar leitor**: gravar a chave do console num firmware stock | Samsung, BenQ, Hitachi (corrige o checksum), Lite-On Phat | ✅ confere a chave lida de volta |
 | Detectar o leitor pelo **X360USB PRO** no Windows 11 | todos | ✅ no simulador · falta testar no seu adaptador |
 | **Ler a flash (dump)** pelo X360USB PRO, 2 leituras comparadas | Lite-On Phat (DG-16D2S) | ✅ testado no X360USB PRO 2 |
+| Intro com **CK3i** (liga/desliga o drive e pega a janela da partida) | LTU2 azul (controlador de Phat) | ✅ testado no X360USB PRO2 |
+| Reconhecer LTU / LTU2 (modelo e chave) | LTU2 | ✅ dump real reconhecido |
 | Dump de BenQ e Samsung (unlock + leitura) | — | próximo |
 | Gravar a flash (Lite-On Erase, apagar, gravar, conferir) | Lite-On Phat | ✅ no simulador · falta testar no seu adaptador |
 | Lite-On Slim 0225/0401/1071 (segunda criptografia do setor de chave) | — | etapa 2 |

@@ -3,6 +3,10 @@
 São os mesmos comandos que o JungleFlasher mandava pelo driver da Prolific (pinos GPIO do PL2303):
   registrador 1, bit 0x20 -> habilita a saída GP1;  bit 0x80 -> bandeja
   registrador 0x0D        -> GP0/GP1 (bit 1 ligado = leitor DESLIGADO)
+
+Confirmado no X360USB PRO2 (que tem o CK3i embutido): a chave de energia do drive
+precisa estar na posição "CK3". Com a saída habilitada, pinos 2 = drive desligado
+(LED laranja) e pinos 0 = drive ligado (LED verde).
   leitura 0x8D8D          -> estado atual dos pinos
 No Windows o CK3i precisa do driver WinUSB (Zadig, 11D4 8339), como o X360USB PRO.
 """
@@ -59,8 +63,14 @@ class CK3i:
 
     # -- funções do kit ---------------------------------------------------------
     def habilita(self) -> None:
+        """Como o "Enable CK3i" do JungleFlasher: assume a energia do drive e deixa ligado."""
         self._bit_reg1(0x20, True)
-        self.liga()
+        self._escreve(0x000D, 0)
+
+    def solta(self) -> None:
+        """Devolve o controle (estado de fábrica)."""
+        self._bit_reg1(0x20, False)
+        self._escreve(0x000D, 3)
 
     def liga(self) -> None:
         self._escreve(0x000D, self._pinos() & 1)
@@ -68,7 +78,7 @@ class CK3i:
     def desliga(self) -> None:
         self._escreve(0x000D, self._pinos() | 2)
 
-    def ciclo(self, desligado_s: float = 1.0) -> None:
+    def ciclo(self, desligado_s: float = 2.5) -> None:
         self.desliga()
         time.sleep(desligado_s)
         self.liga()
@@ -95,7 +105,7 @@ class CK3iSimulado:
     """PL2303 de mentira para os testes: registra o que foi feito."""
 
     def __init__(self, leitor=None) -> None:
-        self.reg1, self.pinos, self.leitor, self.eventos = 0, 2, leitor, []
+        self.reg1, self.pinos, self.leitor, self.eventos = 0, 3, leitor, []
 
     def ctrl_transfer(self, tipo, req, valor, indice, n, timeout=None):
         if tipo == 0xC0:
@@ -104,10 +114,14 @@ class CK3iSimulado:
             self.reg1 = indice
         elif valor == 0x000D:
             antes, self.pinos = self.pinos, indice & 3
+            if not self.reg1 & 0x20:
+                return None          # saída não habilitada: quem manda é a chave do PRO2
             if antes & 2 and not self.pinos & 2:
                 self.eventos.append("liga")
                 if self.leitor is not None and hasattr(self.leitor, "ligou"):
                     self.leitor.ligou()
             elif not antes & 2 and self.pinos & 2:
                 self.eventos.append("desliga")
+                if self.leitor is not None and hasattr(self.leitor, "desligou"):
+                    self.leitor.desligou()
         return None

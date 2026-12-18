@@ -138,12 +138,34 @@ class LeitorMTKSimulado:
         self.wel = False
         self.liteon_erase_pedido = False
         self.apagou = False
+        self.so_na_partida = False   # LTU2 azul: a intro só vale como 1º comando depois de ligar
+        self._energia = True
+        self._boot = 0
+        self._janela = False
+
+    def desligou(self) -> None:
+        self._energia, self.vendor = False, False
+
+    def ligou(self) -> None:
+        self._energia, self._boot, self._janela = True, 15, True
 
     def le_reg(self, reg: int) -> int:
+        if not self._energia:
+            return 0x80
+        if self._boot:
+            self._boot -= 1
+            return 0x80
         return self.regs[reg]
 
     def escreve_reg(self, reg: int, valor: int) -> None:
         valor &= 0xFF
+        if not self._energia or self._boot:
+            return
+        if reg == 7 and self.so_na_partida and not self.vendor:
+            janela, self._janela = self._janela, False
+            if not (janela and valor == 0x80 and self.regs[3] == 0x2A):
+                self.regs[7] = 0x51
+                return
         if reg != 7:
             self.regs[reg] = valor
             if reg == 8 and valor == 0 and not self.vendor:

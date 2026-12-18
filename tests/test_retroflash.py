@@ -291,3 +291,49 @@ def test_botoes_da_tela_nao_travam_e_fazem_o_servico(bib, tmp_path):
     assert r["ok"], r.get("erro")
     assert bytes(leitor.flash) == api.target.img
     assert _chama(api.mtk_outro)["ok"]
+
+
+# --- LTU2 azul: Intro só na partida, pelo CK3i (como no X360USB PRO2 real) --------------------
+
+def _ltu2_simulado():
+    from retroflash360.transporte.ck3i import CK3i, CK3iSimulado
+    from retroflash360.transporte.simulado import LeitorMTKSimulado
+    flash = arq("firmware", "LTU2-0500-v1.0.bin")
+    leitor = LeitorMTKSimulado(flash)
+    leitor.so_na_partida = True
+    leitor.regs[7] = 0x51                    # drive ligado e já recusando intro, como no teste real
+    ck = CK3iSimulado(leitor)
+    return flash, leitor, (lambda: X360USBPro(CanalSimulado(leitor))), (lambda: CK3i(ck)), ck
+
+
+def test_ltu2_intro_normal_e_recusada_mas_com_ck3i_entra():
+    from retroflash360.mtk import MTK
+    _, leitor, porta, ck3i, ck = _ltu2_simulado()
+    m = MTK(porta())
+    assert m.intro() == 0x51                 # sem religar: recusada (igual ao hardware)
+    assert m.intro_com_ck3i(ck3i()) == 0x72
+    assert ck.eventos[-2:] == ["desliga", "liga"]
+
+
+def test_ltu2_reconhecida_e_restaurar_backup_pela_tela(tmp_path):
+    from retroflash360.app import Api
+    flash, leitor, porta, ck3i, _ = _ltu2_simulado()
+    bib = Biblioteca.da_pasta(JF / "firmware")
+    api = Api()
+    api.bib, api.cfg = bib, {"pasta_trabalho": str(tmp_path), "usar_ck3i": True}
+    api.fabrica_porta, api.fabrica_ck3i = porta, ck3i
+    r = _chama(api.mtk_ler)
+    assert r["ok"], r.get("erro")
+    assert r["estado"]["source"]["familia"] == "Lite-On LTU2"
+    assert "LTU2 0500" in r["estado"]["source"]["modelo"]
+    assert _chama(api.restaurar_backup)["ok"]
+    leitor.flash[:] = b"\xff" * len(leitor.flash)   # "estragou": vamos regravar o backup
+    r = _chama(api.mtk_gravar, False)
+    assert r["ok"], r.get("erro")
+    assert bytes(leitor.flash) == flash
+
+
+def test_casar_recusa_ltu2():
+    bib = Biblioteca.da_pasta(JF / "firmware")
+    with pytest.raises(ErroCasar, match="Key C/R"):
+        casa_chave(arq("firmware", "LTU2-0500-v1.0.bin"), CHAVE_TESTE, bib)

@@ -45,6 +45,18 @@ def _md5(b: bytes) -> str:
     return hashlib.md5(b).hexdigest()
 
 
+def _ltu(nome: str) -> tuple[str, str] | None:
+    """LTU2-0500-v1.0.bin -> ("Lite-On LTU2", "LTU2 0500"); LTU-hit0500.bin -> ("Lite-On LTU", "LTU 0500")."""
+    base = Path(nome).stem.upper()
+    m = re.match(r"LTU2-(?:HIT)?(\d{4})", base)
+    if m:
+        return "Lite-On LTU2", f"LTU2 {m.group(1)}"
+    m = re.match(r"LTU-(?:HIT)?(\d{4})", base)
+    if m:
+        return "Lite-On LTU", f"LTU {m.group(1)}"
+    return None
+
+
 def _parece_cfw(nome: str) -> bool:
     base = Path(nome).stem.upper()
     return base.startswith(("LT", "IX", "CFW")) or "LTPLUS" in base or "LTU" in base
@@ -52,7 +64,7 @@ def _parece_cfw(nome: str) -> bool:
 
 class Biblioteca:
     def __init__(self) -> None:
-        self._assinaturas: dict[tuple[int, str], Referencia] = {}
+        self._assinaturas: dict[tuple[int, str], list[Referencia]] = {}
         self._md5: dict[str, str] = {}
         self._imagens: dict[str, bytes] = {}
         self._stocks: list[tuple[str, str, str, bytes]] = []   # (familia, modelo, nome, imagem)
@@ -78,22 +90,30 @@ class Biblioteca:
                     self._stocks.append((fw.familia, fw.modelo, nome, img))
             return
         base = Path(nome).stem
-        for padrao, familia, modelo in _NOMES_LITEON:
-            if re.search(padrao, base, re.I) and "LT" not in base.upper().replace("LITEON", ""):
-                ref = Referencia(nome, familia, modelo)
-                self._imagens[nome] = img
-                self._stocks.append((familia, modelo, nome, img))
-                for off in (0x14000, 0x14100):
-                    self._assinaturas.setdefault((off, _md5(img[off:off + 0x100])), ref)
-                return
+        achado = _ltu(nome)
+        if achado is None and not _parece_cfw(nome):
+            for padrao, familia, modelo in _NOMES_LITEON:
+                if re.search(padrao, base, re.I):
+                    achado = (familia, modelo)
+                    break
+        if achado is None:
+            return
+        familia, modelo = achado
+        ref = Referencia(nome, familia, modelo)
+        self._imagens[nome] = img
+        self._stocks.append((familia, modelo, nome, img))
+        for off in (0x14000, 0x14100):
+            self._assinaturas.setdefault((off, _md5(img[off:off + 0x100])), []).append(ref)
 
     def liteon_por_assinatura(self, img: bytes) -> Referencia | None:
-        # 0x14000 identifica os slims; 0x14100 os phats. Só aceita se as duas baterem.
-        a = self._assinaturas.get((0x14000, _md5(img[0x14000:0x14100])))
-        b = self._assinaturas.get((0x14100, _md5(img[0x14100:0x14200])))
-        if a is not None and a == b:
-            return a
-        return None
+        """Referência Lite-On cujas assinaturas (0x14000 e 0x14100) batem; havendo várias
+        (as LTU2 0500/0502/1175 têm o mesmo código ali), a mais parecida com a imagem."""
+        a = self._assinaturas.get((0x14000, _md5(img[0x14000:0x14100])), [])
+        b = self._assinaturas.get((0x14100, _md5(img[0x14100:0x14200])), [])
+        cand = [r for r in a if r in b]
+        if not cand:
+            return None
+        return min(cand, key=lambda r: sum(x != y for x, y in zip(self._imagens[r.arquivo], img)))
 
     def diferencas_fora_da_chave(self, img: bytes, ref: Referencia, setor: int) -> int:
         """Quantos bytes diferem do stock de referência, ignorando os 16 bytes da chave."""

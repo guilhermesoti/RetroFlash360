@@ -68,6 +68,7 @@
     </div>
     <button class="bt forte" onclick="api('spoof')">Spoof Source → Target</button>
     <button class="bt" onclick="api('salvar_target')">Salvar Target…</button>
+    <button class="bt" onclick="api('restaurar_backup')" title="Target = o próprio dump do Source">Restaurar backup</button>
     <button class="bt" onclick="api('abrir_pasta_job')">Abrir pasta do serviço</button>
   </section>
 
@@ -95,6 +96,15 @@
         <button class="bt perigo" onclick="gravar(true)">Lite-On Erase + Write</button>
         <button class="bt perigo" onclick="gravar(false)">Write</button>
         <button class="bt" onclick="op('mtk_outro')">Outro</button>
+      </fieldset>
+    </div>
+    <div class="mtk" style="grid-template-columns:1fr">
+      <fieldset><legend>CK3i (energia do drive)</legend>
+        <label><input type="checkbox" id="ck3i" onchange="api('usar_ck3i', this.checked)">
+          Usar CK3i para ligar/desligar o drive na Intro (chave de energia do PRO2 em <b>CK3</b>)</label>
+        <button class="bt" onclick="api('ck3i_energia', true)">Ligar drive</button>
+        <button class="bt" onclick="api('ck3i_energia', false)">Desligar drive</button>
+        <div class="dica">Obrigatório para LTU2 azul e drives que só aceitam a Intro logo depois de ligar.</div>
       </fieldset>
     </div>
     <div class="barra"><div id="barra"></div></div><div class="dica" id="barraTxt">Pronto.</div>
@@ -156,7 +166,7 @@ function mostra(e){ if(!e) return;
   $('#versao').textContent='v'+e.versao; $('#proximo').textContent=e.proximo;
   $('#srcBox').innerHTML=slot(e.source); $('#tgtBox').innerHTML=slot(e.target);
   $('#oTrab').textContent=e.pasta_trabalho; $('#oBib').textContent=e.biblioteca?`${e.biblioteca} (${e.arquivos} arquivos)`:'— não escolhida —';
-  $('#job').textContent=e.job?('Serviço: '+e.job):'';
+  $('#job').textContent=e.job?('Serviço: '+e.job):''; $('#ck3i').checked=!!e.ck3i;
   const f=e.flash||{}; $('#fStatus').textContent=f.status||''; $('#fVendor').textContent=f.vendor||'';
   $('#fDevice').textContent=f.device||''; $('#fNome').textContent=f.nome||''; $('#fSpi').textContent=f.spi||'';}
 let ocupado=false;

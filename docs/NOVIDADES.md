@@ -4,6 +4,15 @@ Baixe o **RetroFlash360.exe** abaixo e rode. Não precisa instalar nada (Windows
 Na primeira vez, se aparecer "O Windows protegeu o computador": *Mais informações → Executar assim mesmo*.
 Driver do X360USB PRO / PRO 2: Zadig → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** (uma vez só).
 
+### Novo na 0.4.0 (testado no X360USB PRO2 + CK3i com uma LTU2 azul)
+- **CK3i**: aba MTK Flash 32 → "Usar CK3i". O programa desliga o drive, liga e manda a Intro no instante em que
+  ele fica pronto (~130 ms). Foi assim que a LTU2 azul entrou no modo vendor e foi lida (2 leituras iguais).
+  A chave de energia do PRO2 tem de estar em **CK3**. No Windows o CK3i também precisa do WinUSB (Zadig, `11D4 8339`).
+- Botões **Ligar drive / Desligar drive** pelo CK3i.
+- Reconhece firmware **LTU e LTU2** (modelo e chave) usando a pasta `JungleFlasher\firmware`.
+- **Restaurar backup** (FirmwareTool 32): Target = o próprio dump, para regravar o mesmo drive.
+- Depois de gravar, só trava o SPI de novo se a flash veio travada.
+
 ### Correção na 0.3.2 (testada no X360USB PRO2 com Hitachi DL10N)
 - **Detectar leitor**: o INQUIRY agora usa o byte de controle 0xC0, como o JungleFlasher. Sem ele os leitores do
   Xbox 360 recusam o comando (erro 0x54).

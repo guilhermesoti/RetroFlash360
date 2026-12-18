@@ -148,6 +148,33 @@ class MTK:
                 return st
         raise ErroVendor(f"O leitor não entrou no modo vendor (último status 0x{st:02X}).")
 
+    def intro_com_ck3i(self, ck3i, tentativas: int = 3, aviso: Callable[[str], None] | None = None) -> int:
+        """Desliga e liga o drive pelo CK3i e manda a intro no instante em que ele fica pronto.
+
+        É o jeito que funcionou na LTU2 azul (controlador de Phat): ela só aceita a intro como
+        primeiro comando depois de ligar (~130 ms). A chave do PRO2 tem de estar em "CK3".
+        """
+        ck3i.habilita()
+        for n in range(1, tentativas + 1):
+            ck3i.desliga()
+            time.sleep(2.5)
+            if self.p.le_reg(7) & 0xFF != 0x80:
+                raise ErroVendor("O CK3i não desligou o drive. Coloque a chave de energia do PRO2 em 'CK3'.")
+            ck3i.liga()
+            t0 = time.monotonic()
+            while self.p.le_reg(7) & 0xFF == 0x80:
+                if time.monotonic() - t0 > 5:
+                    raise ErroVendor("O drive não terminou de ligar (status 0x80 por 5 s).")
+            fim = time.monotonic() + 1.5
+            while time.monotonic() < fim:
+                st = self.intro()
+                if st in (PRONTO_LITEON, PRONTO_BENQ):
+                    self.pronto = st
+                    return st
+            if aviso:
+                aviso(f"Intro com CK3i: tentativa {n} sem resposta 0x72, religando...")
+        raise ErroVendor("O drive não entrou no modo vendor nem religando pelo CK3i.")
+
     def outro(self) -> int:
         self.p.escreve_reg(7, 0x81)
         self.p.escreve_reg(8, 4)
@@ -313,15 +340,23 @@ class MTK:
         return bytes(img)
 
 
+def _entra(m: "MTK", ck3i, aviso) -> None:
+    if ck3i is not None:
+        m.intro_com_ck3i(ck3i, aviso=aviso)
+    else:
+        m.intro_com_espera(aviso=aviso)
+
+
 def grava_seguro(porta: PortaATA, img: bytes, progresso: Progresso | None = None,
-                 aviso: Callable[[str], None] | None = None, liteon_erase: bool = False) -> InfoFlash:
+                 aviso: Callable[[str], None] | None = None, liteon_erase: bool = False,
+                 ck3i=None) -> InfoFlash:
     """[Lite-On Erase] + intro + destrava + apaga + grava + lê de volta e compara + trava + outro."""
     porta.assume_leitor()
     m = MTK(porta)
     if liteon_erase:
         m.liteon_erase(aviso)
     else:
-        m.intro_com_espera(aviso=aviso)
+        _entra(m, ck3i, aviso)
     try:
         info = m.id_flash()
         if not info.conhecida:
@@ -344,7 +379,8 @@ def grava_seguro(porta: PortaATA, img: bytes, progresso: Progresso | None = None
         if lido != img:
             dif = sum(a != b for a, b in zip(lido, img))
             raise ErroVendor(f"CONFERÊNCIA FALHOU: {dif} bytes diferentes. Não desligue: grave de novo.")
-        m.trava_spi()
+        if info.status_spi:          # só trava de novo se a flash veio travada (LTU2 vem 0x00)
+            m.trava_spi()
         return info
     finally:
         try:
@@ -354,11 +390,12 @@ def grava_seguro(porta: PortaATA, img: bytes, progresso: Progresso | None = None
 
 
 def dump_seguro(porta: PortaATA, progresso: Progresso | None = None,
-                aviso: Callable[[str], None] | None = None, leituras: int = 2) -> tuple[bytes, InfoFlash]:
+                aviso: Callable[[str], None] | None = None, leituras: int = 2,
+                ck3i=None) -> tuple[bytes, InfoFlash]:
     """Intro + ID + N leituras comparadas + outro. Só devolve se as leituras forem idênticas."""
     porta.assume_leitor()
     m = MTK(porta)
-    m.intro_com_espera(aviso=aviso)
+    _entra(m, ck3i, aviso)
     try:
         info = m.id_flash()
         if not info.conhecida:

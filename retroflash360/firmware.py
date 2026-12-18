@@ -246,6 +246,7 @@ def _analisa_liteon(img: bytes, fw: Firmware, biblioteca) -> None:
         return
     fw.familia, fw.modelo = ref.familia, ref.modelo
     versao = fw.modelo.split()[-1]
+    ltu = fw.familia in ("Lite-On LTU", "Lite-On LTU2")
     setor = setor_chave_liteon(img)
     if setor is None and "D4S" in fw.modelo:
         setor = 0x2A000
@@ -256,10 +257,16 @@ def _analisa_liteon(img: bytes, fw: Firmware, biblioteca) -> None:
     fw.offset_chave, fw.chave_espalhada = setor, True
     fw.chave = le_chave_espalhada(img, setor)
     n = biblioteca.diferencas_fora_da_chave(img, ref, setor)
-    if n == 0:
+    if ltu:
+        fw.versao = (f"{fw.familia.split()[-1]} v1.0 (base {ref.arquivo}; {n} bytes são os dados deste drive)"
+                     if n else f"{fw.familia.split()[-1]} v1.0 (igual a {ref.arquivo})")
+    elif n == 0:
         fw.versao = f"Stock (igual a {ref.arquivo}, fora a chave)"
     else:
         fw.versao = f"Mesmo código-base do {fw.modelo}, mas {n} bytes diferentes fora da chave (CFW?)"
+    if fw.familia == "Lite-On LTU":
+        fw.chave_situacao = "criptografada"
+        fw.avisos.append("LTU v1: a chave fica codificada em 0x1EFF0 (decodificação ainda não implementada).")
     if "D4S" in fw.modelo and versao in LITEON_SETOR_CRIPTOGRAFADO:
         fw.chave_situacao = "criptografada"
         fw.avisos.append(f"No {fw.modelo} o setor de chave tem uma segunda criptografia (etapa 2 do "

@@ -72,6 +72,11 @@ class Slot:
         }
 
 
+def _ck3i_padrao():
+    from .transporte.ck3i import CK3i
+    return CK3i()
+
+
 def _porta_padrao():
     from .transporte.x360usb import X360USBPro
     return X360USBPro()
@@ -87,6 +92,7 @@ class Api:
         self.pasta_job: Path | None = None
         self._ocupado = threading.Lock()
         self.fabrica_porta = _porta_padrao
+        self.fabrica_ck3i = _ck3i_padrao
         if self.cfg.get("biblioteca") and Path(self.cfg["biblioteca"]).is_dir():
             self.bib = Biblioteca.da_pasta(self.cfg["biblioteca"])
 
@@ -161,6 +167,9 @@ class Api:
     def _proximo_passo(self) -> str:
         if self.source.chave is None:
             return "Leia o leitor original (MTK Flash 32 → Read) ou carregue a chave (DVDKey 32 / Source)."
+        if self.source.fw is not None and "LTU" in self.source.fw.familia and not self.target.spoofado:
+            return ("LTU/LTU2: backup feito. Para regravar ESTE drive use 'Restaurar backup' e depois Write "
+                    "(com CK3i). Casar com outro console (Key C/R) ainda não está disponível.")
         if self.target.img is None:
             return "Carregue o Target: 'Target automático' pega o stock do modelo na biblioteca."
         if not self.target.spoofado and self.target.chave != self.source.chave:
@@ -177,7 +186,27 @@ class Api:
             "source": self.source.resumo(), "target": self.target.resumo(),
             "flash": self.info_flash, "proximo": self._proximo_passo(),
             "job": str(self.pasta_job) if self.pasta_job else "",
+            "ck3i": bool(self.cfg.get("usar_ck3i")),
         }
+
+    # -- CK3i ---------------------------------------------------------------
+    def _ck3i(self):
+        return self.fabrica_ck3i() if self.cfg.get("usar_ck3i") else None
+
+    def usar_ck3i(self, ligado: bool) -> dict:
+        self.cfg["usar_ck3i"] = bool(ligado)
+        self._salva_cfg()
+        self._log("CK3i " + ("LIGADO: a chave do PRO2 deve estar em 'CK3'." if ligado else "desligado."), "ok")
+        return self._seguro(lambda: {})
+
+    def ck3i_energia(self, ligar: bool) -> dict:
+        def f():
+            k = self.fabrica_ck3i()
+            k._bit_reg1(0x20, True)
+            (k.liga if ligar else k.desliga)()
+            self._log(f"CK3i: drive {'LIGADO' if ligar else 'DESLIGADO'}.", "ok")
+            return {}
+        return self._seguro(f)
 
     def escolher_pasta(self, qual: str) -> dict:
         def f():
@@ -249,6 +278,17 @@ class Api:
             return {}
         return self._seguro(f)
 
+    def restaurar_backup(self) -> dict:
+        """Target = o próprio dump do Source (para regravar o mesmo drive)."""
+        def f():
+            if self.source.img is None or not self.source.fw.pode_gravar:
+                raise ValueError("O Source não tem um dump gravável.")
+            self.target.carrega(f"restaurar_{self.source.nome}", self.source.img, self.bib)
+            self.target.spoofado = True
+            self._log("Target = backup do Source (restaurar o mesmo drive).", "ok")
+            return {}
+        return self._seguro(f)
+
     def salvar_target(self) -> dict:
         def f():
             if self.target.img is None:
@@ -309,7 +349,11 @@ class Api:
             with self._operacao() as porta:
                 porta.assume_leitor()
                 m = MTK(porta)
-                m.intro_com_espera(aviso=lambda t: self._log(t, "aviso"))
+                ck = self._ck3i()
+                if ck is not None:
+                    m.intro_com_ck3i(ck, aviso=lambda t: self._log(t, "aviso"))
+                else:
+                    m.intro_com_espera(aviso=lambda t: self._log(t, "aviso"))
                 info = m.id_flash()
             self.info_flash = {"status": f"0x{info.status_intro:02X}", "vendor": f"0x{info.fabricante:02X}",
                                "device": f"0x{info.dispositivo:02X}", "nome": info.nome,
@@ -333,7 +377,7 @@ class Api:
             from .mtk import dump_seguro
             with self._operacao() as porta:
                 img, info = dump_seguro(porta, lambda a, t: self._js("progresso", a, t),
-                                        lambda m: self._log(m, "aviso"), 2)
+                                        lambda m: self._log(m, "aviso"), 2, ck3i=self._ck3i())
             fw = analisa(img, self.bib)
             self.pasta_job = self._nova_pasta_job(fw, img)
             (self.pasta_job / "dump_original.bin").write_bytes(img)
@@ -361,7 +405,8 @@ class Api:
             (self.pasta_job / "gravado.bin").write_bytes(self.target.img)
             with self._operacao() as porta:
                 grava_seguro(porta, self.target.img, lambda a, t: self._js("progresso", a, t),
-                             lambda m: self._log(m, "aviso"), liteon_erase=bool(liteon_erase))
+                             lambda m: self._log(m, "aviso"), liteon_erase=bool(liteon_erase),
+                             ck3i=self._ck3i())
             self._log("GRAVADO E CONFERIDO. Pode desligar o leitor e montar no console.", "ok")
             return {}
         return self._seguro(f)

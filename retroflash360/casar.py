@@ -37,6 +37,9 @@ def casa_chave(destino: bytes, chave: bytes, biblioteca=None,
         raise ErroCasar("A imagem de destino é um Dummy: escolha um firmware de verdade.")
     if fw.offset_chave is None:
         raise ErroCasar(f"Não sei onde fica a chave nesta imagem ({fw.familia} {fw.modelo}).")
+    if "LTU" in fw.familia:
+        raise ErroCasar("LTU/LTU2: casar com outro console exige o Key C/R (ainda não implementado). "
+                        "Para regravar o próprio drive use 'Restaurar backup'.")
     if "Slim" in fw.familia:
         raise ErroCasar("Lite-On Slim: gravar chave exige refazer a criptografia do setor de chave "
                         "(etapa 2 do projeto).")
