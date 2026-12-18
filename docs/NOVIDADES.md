@@ -4,6 +4,11 @@ Baixe o **RetroFlash360.exe** abaixo e rode. Não precisa instalar nada (Windows
 Na primeira vez, se aparecer "O Windows protegeu o computador": *Mais informações → Executar assim mesmo*.
 Driver do X360USB PRO / PRO 2: Zadig → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** (uma vez só).
 
+### Correção na 0.3.1
+- **Botões travando** (Refresh, Intro, Read, Write, Outro): corrigido. Era uma trava interna que esperava por ela mesma.
+- Se o adaptador não responder, o erro aparece no log em até 3 s em vez de congelar a tela.
+- Ubuntu: pasta `linux/` com regra udev e scripts para rodar pelo código-fonte.
+
 ### Novo na 0.3.0
 - **Tela no formato do JungleFlasher**: DVDKey 32, FirmwareTool 32 (Source/Target/Spoof), MTK Flash 32, Opções e log embaixo.
 - **Faixa "Próximo passo"** no topo: diz sempre o que fazer agora.

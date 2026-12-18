@@ -244,3 +244,50 @@ def test_grava_falha_na_conferencia_avisa():
             grava_seguro(porta, b"\x5a" * 0x40000)
     finally:
         MTK.grava_flash = original
+
+
+# --- Botões da interface (Api) contra o adaptador simulado: nada pode travar -----------------
+
+def _chama(funcao, *args, segundos=60):
+    import threading
+    res = {}
+    t = threading.Thread(target=lambda: res.update(r=funcao(*args)), daemon=True)
+    t.start()
+    t.join(segundos)
+    assert not t.is_alive(), f"{funcao.__name__} TRAVOU"
+    return res["r"]
+
+
+def test_botoes_da_tela_nao_travam_e_fazem_o_servico(bib, tmp_path):
+    from retroflash360.app import Api
+    from retroflash360.transporte.simulado import LeitorMTKSimulado
+    api = Api()
+    api.bib, api.cfg = bib, {"pasta_trabalho": str(tmp_path)}
+
+    leitor_atapi = LeitorSimulado(arq("drive", "Identify.bin"), arq("drive", "Inquiry.bin"))
+    api.fabrica_porta = lambda: X360USBPro(CanalSimulado(leitor_atapi))
+    r = _chama(api.drive_properties)
+    assert r["ok"] and r["drive"]["modelo"] == "DG-16D4S"
+    r = _chama(api.drive_properties)            # segunda vez: a trava foi solta
+    assert r["ok"]
+
+    stock = arq("Stock firmware", "LiteOn (Phat)", "LiteOn_Pre_13141", "orig-83850C.bin")
+    original, _ = casa_chave(stock, CHAVE_TESTE, bib)    # leitor "do cliente" com chave real
+    leitor = LeitorMTKSimulado(original, status_spi=0x8C)
+    api.fabrica_porta = lambda: X360USBPro(CanalSimulado(leitor))
+
+    assert _chama(api.mtk_intro)["ok"]
+    r = _chama(api.mtk_ler)
+    assert r["ok"], r.get("erro")
+    e = r["estado"]
+    assert e["source"]["chave"] == "0123456789ABCDEFFEDCBA9876543210"
+    assert not e["target"]["vazio"] and "83850C" in e["target"]["modelo"]
+    assert (Path(e["job"]) / "dump_original.bin").read_bytes() == original
+
+    r = _chama(api.mtk_gravar, False)            # sem spoof: tem que recusar
+    assert not r["ok"] and "Spoof" in r["erro"]
+    assert _chama(api.spoof)["ok"]
+    r = _chama(api.mtk_gravar, False)
+    assert r["ok"], r.get("erro")
+    assert bytes(leitor.flash) == api.target.img
+    assert _chama(api.mtk_outro)["ok"]

@@ -37,7 +37,7 @@ class CanalUSB:
 
 
 class CanalPyUSB(CanalUSB):
-    def __init__(self, pid: int | None = None, timeout_ms: int = 15000) -> None:
+    def __init__(self, pid: int | None = None, timeout_ms: int = 3000) -> None:
         try:
             import usb.core
             import usb.util
@@ -58,7 +58,12 @@ class CanalPyUSB(CanalUSB):
         if dev is None:
             raise ErroTransporte(
                 "X360USB PRO não encontrado. Confira o cabo e se o driver dele é WinUSB (Zadig, "
-                "dispositivo 11D4:8333).")
+                "dispositivo 11D4:8333). No Ubuntu: regra udev (veja o README).")
+        try:  # Linux: solta o driver do kernel, se algum tiver pego a interface
+            if dev.is_kernel_driver_active(0):
+                dev.detach_kernel_driver(0)
+        except (NotImplementedError, usb.core.USBError):
+            pass
         try:
             dev.set_configuration(1)
         except usb.core.USBError:
@@ -67,12 +72,18 @@ class CanalPyUSB(CanalUSB):
         self._dev, self._util, self._timeout = dev, usb.util, timeout_ms
 
     def escreve(self, pacote: bytes) -> None:
-        n = self._dev.write(0x01, pacote, self._timeout)
+        try:
+            n = self._dev.write(0x01, pacote, self._timeout)
+        except Exception as e:  # noqa: BLE001
+            raise ErroTransporte(f"Falha USB ao enviar ({e}). Adaptador desconectado?") from e
         if n != len(pacote):
             raise ErroTransporte("Pacote USB incompleto.")
 
     def le(self, n: int) -> bytes:
-        return bytes(self._dev.read(0x81, max(64, n), self._timeout))
+        try:
+            return bytes(self._dev.read(0x81, max(64, n), self._timeout))
+        except Exception as e:  # noqa: BLE001
+            raise ErroTransporte(f"O adaptador não respondeu ({e}).") from e
 
     def fecha(self) -> None:
         self._util.release_interface(self._dev, 0)

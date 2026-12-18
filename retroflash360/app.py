@@ -6,6 +6,7 @@ A interface é HTML (pasta ui/) mostrada pelo WebView2 do Windows; o Python faz 
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
 import re
@@ -71,6 +72,11 @@ class Slot:
         }
 
 
+def _porta_padrao():
+    from .transporte.x360usb import X360USBPro
+    return X360USBPro()
+
+
 class Api:
     def __init__(self) -> None:
         self.janela = None
@@ -80,6 +86,7 @@ class Api:
         self.info_flash = None
         self.pasta_job: Path | None = None
         self._ocupado = threading.Lock()
+        self.fabrica_porta = _porta_padrao
         if self.cfg.get("biblioteca") and Path(self.cfg["biblioteca"]).is_dir():
             self.bib = Biblioteca.da_pasta(self.cfg["biblioteca"])
 
@@ -127,10 +134,16 @@ class Api:
             return {"ok": False, "erro": str(e), "detalhe": traceback.format_exc(limit=3),
                     "estado": self.estado()}
 
+    @contextlib.contextmanager
     def _operacao(self):
+        """Uma operação por vez no adaptador; abre e fecha o X360USB PRO."""
         if not self._ocupado.acquire(blocking=False):
             raise RuntimeError("Já existe uma operação em andamento no leitor.")
-        return self._ocupado
+        try:
+            with self.fabrica_porta() as porta:
+                yield porta
+        finally:
+            self._ocupado.release()
 
     def _pasta_trabalho(self) -> Path:
         p = Path(self.cfg.get("pasta_trabalho") or (Path.home() / "Documents" / "RetroFlash360"))
@@ -283,8 +296,7 @@ class Api:
     def drive_properties(self) -> dict:
         def f():
             from .ata import detecta
-            from .transporte.x360usb import X360USBPro
-            with self._operacao(), X360USBPro() as porta:
+            with self._operacao() as porta:
                 info = detecta(porta)
             self._log(f"Drive: {info.fabricante} {info.produto} {info.revisao} — {info.familia}", "ok")
             return {"drive": {"vendor": info.fabricante, "modelo": info.produto, "rev": info.revisao,
@@ -294,8 +306,7 @@ class Api:
     def mtk_intro(self) -> dict:
         def f():
             from .mtk import MTK
-            from .transporte.x360usb import X360USBPro
-            with self._operacao(), X360USBPro() as porta:
+            with self._operacao() as porta:
                 porta.assume_leitor()
                 m = MTK(porta)
                 m.intro_com_espera(aviso=lambda t: self._log(t, "aviso"))
@@ -310,8 +321,7 @@ class Api:
     def mtk_outro(self) -> dict:
         def f():
             from .mtk import MTK
-            from .transporte.x360usb import X360USBPro
-            with self._operacao(), X360USBPro() as porta:
+            with self._operacao() as porta:
                 st = MTK(porta).outro()
             self.info_flash = None
             self._log(f"Outro enviado (status 0x{st:02X}).", "ok")
@@ -321,8 +331,7 @@ class Api:
     def mtk_ler(self) -> dict:
         def f():
             from .mtk import dump_seguro
-            from .transporte.x360usb import X360USBPro
-            with self._operacao(), X360USBPro() as porta:
+            with self._operacao() as porta:
                 img, info = dump_seguro(porta, lambda a, t: self._js("progresso", a, t),
                                         lambda m: self._log(m, "aviso"), 2)
             fw = analisa(img, self.bib)
@@ -343,7 +352,6 @@ class Api:
     def mtk_gravar(self, liteon_erase: bool = False) -> dict:
         def f():
             from .mtk import grava_seguro
-            from .transporte.x360usb import X360USBPro
             if self.target.img is None or not self.target.fw.pode_gravar:
                 raise ValueError("Não há Target gravável carregado (FirmwareTool 32).")
             if self.source.chave and self.target.fw.chave != self.source.chave:
@@ -351,7 +359,7 @@ class Api:
             if self.pasta_job is None:
                 self.pasta_job = self._nova_pasta_job(self.target.fw, self.target.img)
             (self.pasta_job / "gravado.bin").write_bytes(self.target.img)
-            with self._operacao(), X360USBPro() as porta:
+            with self._operacao() as porta:
                 grava_seguro(porta, self.target.img, lambda a, t: self._js("progresso", a, t),
                              lambda m: self._log(m, "aviso"), liteon_erase=bool(liteon_erase))
             self._log("GRAVADO E CONFERIDO. Pode desligar o leitor e montar no console.", "ok")

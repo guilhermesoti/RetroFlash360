@@ -44,6 +44,15 @@ Para testar sem gerar o .exe: `instalar.bat` e depois `iniciar.bat`.
    Não mexa nas outras duas funções dele (`11D4 8335` hub e `11D4 8336` armazenamento).
 4. Pronto: a aba **Leitor** (ou `retroflash detectar`) já fala com ele.
 
+## Ubuntu (testes com o X360USB PRO)
+
+```sh
+sh linux/instalar_ubuntu.sh     # uma vez: dependências + regra udev do adaptador
+sh linux/iniciar_ubuntu.sh      # abre a mesma tela do Windows
+```
+No Ubuntu não precisa de Zadig: a regra udev libera o adaptador para o seu usuário.
+Não deixe o JungleFlasher/Wine ou outro programa usando o adaptador ao mesmo tempo.
+
 ## Linha de comando
 
 ```bat
