@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 sudo apt-get install -y python3-venv python3-gi gir1.2-webkit2-4.1 libusb-1.0-0
-sudo cp linux/99-x360usb.rules /etc/udev/rules.d/
+sudo install -m 644 linux/99-x360usb.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 python3 -m venv --system-site-packages .venv
 .venv/bin/pip install -q pyusb pywebview

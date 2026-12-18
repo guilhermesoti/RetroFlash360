@@ -113,7 +113,9 @@ class CanalATA:
         return self.le_pio(512, 512)
 
     def inquiry(self) -> bytes:
-        return self.pacote(bytes([0x12, 0, 0, 0, 96, 0]), 96)
+        # Byte de controle 0xC0 como no JungleFlasher: os leitores do Xbox 360 recusam
+        # o INQUIRY comum (erro 0x54, ILLEGAL REQUEST). Confirmado num Hitachi DL10N.
+        return self.pacote(bytes([0x12, 0, 0, 0, 96, 0xC0]), 0x200)[:96]
 
 
 FAMILIAS = (

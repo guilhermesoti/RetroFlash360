@@ -4,6 +4,11 @@ Baixe o **RetroFlash360.exe** abaixo e rode. Não precisa instalar nada (Windows
 Na primeira vez, se aparecer "O Windows protegeu o computador": *Mais informações → Executar assim mesmo*.
 Driver do X360USB PRO / PRO 2: Zadig → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** (uma vez só).
 
+### Correção na 0.3.2 (testada no X360USB PRO2 com Hitachi DL10N)
+- **Detectar leitor**: o INQUIRY agora usa o byte de controle 0xC0, como o JungleFlasher. Sem ele os leitores do
+  Xbox 360 recusam o comando (erro 0x54).
+- Ubuntu: regra udev pelo grupo `plugdev`.
+
 ### Correção na 0.3.1
 - **Botões travando** (Refresh, Intro, Read, Write, Outro): corrigido. Era uma trava interna que esperava por ela mesma.
 - Se o adaptador não responder, o erro aparece no log em até 3 s em vez de congelar a tela.

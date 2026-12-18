@@ -1,3 +1,3 @@
-# X360USB PRO / PRO 2 e Bad Ass (Xecuter): libera para o usuário, sem sudo
-SUBSYSTEM=="usb", ATTR{idVendor}=="11d4", ATTR{idProduct}=="8333", MODE="0660", TAG+="uaccess"
-SUBSYSTEM=="usb", ATTR{idVendor}=="11d4", ATTR{idProduct}=="8337", MODE="0660", TAG+="uaccess"
+# X360USB PRO / PRO 2 e Bad Ass (Xecuter): libera para o grupo plugdev (o usuário normal do Ubuntu já está nele)
+SUBSYSTEM=="usb", ATTR{idVendor}=="11d4", ATTR{idProduct}=="8333", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="usb", ATTR{idVendor}=="11d4", ATTR{idProduct}=="8337", MODE="0660", GROUP="plugdev", TAG+="uaccess"

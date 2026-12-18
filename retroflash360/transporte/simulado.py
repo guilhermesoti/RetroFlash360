@@ -68,7 +68,7 @@ class LeitorSimulado:
             self._executa(self.entrada[:12])
 
     def _executa(self, cdb: bytes) -> None:
-        if cdb[0] == 0x12:                    # INQUIRY
+        if cdb[0] == 0x12 and cdb[5] == 0xC0:  # INQUIRY (leitor de Xbox exige controle 0xC0)
             self._entrega(self.inquiry[:cdb[4]])
         elif cdb[0] == 0x00:                  # TEST UNIT READY
             self._status(ST_DRDY)
