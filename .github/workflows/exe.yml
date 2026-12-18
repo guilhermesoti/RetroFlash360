@@ -18,12 +18,17 @@ jobs:
       - run: python -m PyInstaller --noconfirm --clean RetroFlash360.spec
       - uses: actions/upload-artifact@v4
         with: { name: RetroFlash360, path: dist/RetroFlash360.exe }
-      - name: Publicar release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publicar release (uma por versão)
+        if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/RetroFlash360.exe \
-            --title "RetroFlash 360 $GITHUB_REF_NAME" \
-            --notes-file docs/NOVIDADES.md
+          V="v$(python -c "import retroflash360; print(retroflash360.__version__)")"
+          if gh release view "$V" >/dev/null 2>&1; then
+            echo "Release $V já existe: atualizando o .exe"
+            gh release upload "$V" dist/RetroFlash360.exe --clobber
+          else
+            gh release create "$V" dist/RetroFlash360.exe --target "$GITHUB_SHA" \
+              --title "RetroFlash 360 $V" --notes-file docs/NOVIDADES.md
+          fi
