@@ -20,7 +20,7 @@ Lizard Toolbox **sem PortIO, sem Windows XP e sem driver antigo**.
 | Intro com **CK3i** (liga/desliga o drive e pega a janela da partida) | LTU2 azul (controlador de Phat) | ✅ testado no X360USB PRO2 |
 | Reconhecer LTU / LTU2 (modelo e chave) | LTU2 | ✅ dump real reconhecido |
 | Dump de BenQ e Samsung (unlock + leitura) | — | próximo |
-| Gravar a flash (Lite-On Erase, apagar, gravar, conferir) | Lite-On Phat | ✅ no simulador · falta testar no seu adaptador |
+| Gravar a flash (apagar, conferir 0xFF, gravar, conferir) | Lite-On Phat / LTU2 azul | ✅ testado no X360USB PRO2 (LTU2 regravada e conferida) |
 | Lite-On Slim 0225/0401/1071 (segunda criptografia do setor de chave) | — | etapa 2 |
 | Adaptador próprio RetroFlash (RP2040) | — | etapa 3 |
 

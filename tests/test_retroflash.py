@@ -337,3 +337,30 @@ def test_casar_recusa_ltu2():
     bib = Biblioteca.da_pasta(JF / "firmware")
     with pytest.raises(ErroCasar, match="Key C/R"):
         casa_chave(arq("firmware", "LTU2-0500-v1.0.bin"), CHAVE_TESTE, bib)
+
+
+def test_erase_que_nao_apaga_e_pego_antes_de_gravar():
+    from retroflash360.mtk import ErroVendor, grava_seguro
+    original = bytes(range(256)) * 1024
+    porta, leitor = _porta_mtk(original)
+    leitor.erase_quebrado = True
+    with pytest.raises(ErroVendor, match="apagar não funcionou"):
+        grava_seguro(porta, b"\x00" * 0x40000)
+    assert bytes(leitor.flash) == original           # nada foi gravado
+
+
+def test_write_exige_backup_e_registro_do_servico(bib, tmp_path):
+    from retroflash360.app import Api
+    flash, leitor, porta, ck3i, _ = _ltu2_simulado()
+    api = Api()
+    api.bib, api.cfg = Biblioteca.da_pasta(JF / "firmware"), {"pasta_trabalho": str(tmp_path)}
+    api.fabrica_porta, api.fabrica_ck3i = porta, ck3i      # CK3i automático (opção não marcada)
+    api.target.carrega("x.bin", flash, api.bib)
+    api.target.spoofado = True
+    r = _chama(api.mtk_gravar, False)
+    assert not r["ok"] and "backup" in r["erro"]
+    assert _chama(api.mtk_ler)["ok"]
+    assert _chama(api.restaurar_backup)["ok"]
+    assert _chama(api.mtk_gravar, False)["ok"]
+    reg = (api.pasta_job / "registro.txt").read_text(encoding="utf-8")
+    assert "GRAVADO E CONFERIDO" in reg and "apagada e conferida" in reg

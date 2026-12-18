@@ -138,7 +138,8 @@ class LeitorMTKSimulado:
         self.wel = False
         self.liteon_erase_pedido = False
         self.apagou = False
-        self.so_na_partida = False   # LTU2 azul: a intro só vale como 1º comando depois de ligar
+        self.so_na_partida = False
+        self.erase_quebrado = False  # simula chip que não apaga   # LTU2 azul: a intro só vale como 1º comando depois de ligar
         self._energia = True
         self._boot = 0
         self._janela = False
@@ -210,7 +211,8 @@ class LeitorMTKSimulado:
             self.status_spi = self.buf[b + 1]
             self.wel = False
         elif op in (0xC7, 0x60, 0x62) and self.wel and not self.status_spi & 0x0C:
-            self.flash[:] = b"\xff" * len(self.flash)
+            if not self.erase_quebrado:
+                self.flash[:] = b"\xff" * len(self.flash)
             self.wel = False
             self.apagou = True
         elif op == 0x03:

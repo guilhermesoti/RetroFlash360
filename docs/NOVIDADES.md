@@ -4,6 +4,17 @@ Baixe o **RetroFlash360.exe** abaixo e rode. Não precisa instalar nada (Windows
 Na primeira vez, se aparecer "O Windows protegeu o computador": *Mais informações → Executar assim mesmo*.
 Driver do X360USB PRO / PRO 2: Zadig → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** (uma vez só).
 
+### Novo na 0.4.1 (gravação comprovada no X360USB PRO2: LTU2 azul regravada e conferida)
+- **Write confere o apagado**: depois do erase, lê páginas dos 4 bancos e só grava se estiverem vazias (0xFF).
+  Antes, se o erase falhasse sem avisar e os dados fossem iguais, a conferência passaria do mesmo jeito.
+- **Backup obrigatório**: o Write só roda se já existe o `dump_original.bin` desse drive na pasta do serviço
+  (o Lite-On Erase continua como exceção, porque nele não dá para ler antes).
+- **CK3i automático**: se a Intro direta for recusada e houver CK3i ligado, ele religa o drive sozinho.
+  Para não usar, desmarque a opção na aba MTK Flash 32.
+- **registro.txt** em cada pasta de serviço, com data e hora de cada passo.
+
+Teste real (LTU2 0500): Read 19,5 s · Write (apaga + confere + grava + confere) 20 s · Read final idêntico ao backup.
+
 ### Novo na 0.4.0 (testado no X360USB PRO2 + CK3i com uma LTU2 azul)
 - **CK3i**: aba MTK Flash 32 → "Usar CK3i". O programa desliga o drive, liga e manda a Intro no instante em que
   ele fica pronto (~130 ms). Foi assim que a LTU2 azul entrou no modo vendor e foi lida (2 leituras iguais).

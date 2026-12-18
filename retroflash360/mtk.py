@@ -247,6 +247,20 @@ class MTK:
         self.executa_spi(1, 0, 0, 0)
         self._espera_status_spi(0x00, 60)
 
+    def le_pagina(self, banco: int, pagina: int) -> bytes:
+        spi = (4, 0, 0, 1) if self.pronto == PRONTO_LITEON else (0, 4, 1, 0)
+        self._escreve_bytes_vendor_usb(0, bytes([3, banco, pagina, 0]))
+        self._executa_spi_usb(*spi)
+        return self._le_pagina_usb()
+
+    def confere_apagado(self) -> None:
+        """Lê páginas espalhadas pelos 4 bancos: depois do erase têm de estar todas em 0xFF."""
+        for banco in range(4):
+            for pagina in (0x00, 0x37, 0x80, 0xC9, 0xFF):
+                if self.le_pagina(banco, pagina) != b"\xff" * 256:
+                    raise ErroVendor(f"O apagar não funcionou (banco {banco}, página 0x{pagina:02X} não está "
+                                     "vazia). Nada foi gravado.")
+
     def _grava_pagina_usb(self, banco: int, pagina: int, dados: bytes) -> None:
         pac = bytes([0x54, self.pronto, 2, banco, pagina, 0]) + dados
         for _ in range(8):
@@ -341,7 +355,15 @@ class MTK:
 
 
 def _entra(m: "MTK", ck3i, aviso) -> None:
+    """Entra no modo vendor. Primeiro tenta a intro direta; se o drive recusar e houver CK3i,
+    religa pelo CK3i e pega a janela da partida; sem CK3i, pede o desliga/liga manual."""
+    st = m.intro()
+    if st in (PRONTO_LITEON, PRONTO_BENQ):
+        m.pronto = st
+        return
     if ck3i is not None:
+        if aviso:
+            aviso(f"Intro recusada (0x{st:02X}): religando o drive pelo CK3i...")
         m.intro_com_ck3i(ck3i, aviso=aviso)
     else:
         m.intro_com_espera(aviso=aviso)
@@ -370,8 +392,9 @@ def grava_seguro(porta: PortaATA, img: bytes, progresso: Progresso | None = None
         if aviso:
             aviso("Apagando a flash...")
         m.apaga_flash(info.fabricante)
+        m.confere_apagado()
         if aviso:
-            aviso("Gravando...")
+            aviso("Flash apagada e conferida (0xFF). Gravando...")
         m.grava_flash(img, progresso)
         if aviso:
             aviso("Conferindo (lendo de volta)...")

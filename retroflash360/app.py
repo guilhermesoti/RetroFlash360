@@ -116,6 +116,12 @@ class Api:
 
     def _log(self, texto: str, tipo: str = "info") -> None:
         self._js("log", texto, tipo)
+        if self.pasta_job is not None:
+            try:
+                with open(self.pasta_job / "registro.txt", "a", encoding="utf-8") as f:
+                    f.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} [{tipo}] {texto}\n")
+            except OSError:
+                pass
 
     def _abrir(self, varios: bool = False) -> list[str]:
         import webview
@@ -186,12 +192,20 @@ class Api:
             "source": self.source.resumo(), "target": self.target.resumo(),
             "flash": self.info_flash, "proximo": self._proximo_passo(),
             "job": str(self.pasta_job) if self.pasta_job else "",
-            "ck3i": bool(self.cfg.get("usar_ck3i")),
+            "ck3i": self.cfg.get("usar_ck3i") is not False,
         }
 
     # -- CK3i ---------------------------------------------------------------
     def _ck3i(self):
-        return self.fabrica_ck3i() if self.cfg.get("usar_ck3i") else None
+        """CK3i para a intro: sempre que estiver ligado na USB, a menos que o usuário tenha desmarcado."""
+        if self.cfg.get("usar_ck3i") is False:
+            return None
+        try:
+            return self.fabrica_ck3i()
+        except Exception:  # noqa: BLE001  (sem CK3i: intro manual)
+            if self.cfg.get("usar_ck3i"):
+                self._log("CK3i não encontrado: a intro vai pedir o desliga/liga manual.", "aviso")
+            return None
 
     def usar_ck3i(self, ligado: bool) -> dict:
         self.cfg["usar_ck3i"] = bool(ligado)
@@ -345,15 +359,11 @@ class Api:
 
     def mtk_intro(self) -> dict:
         def f():
-            from .mtk import MTK
+            from .mtk import MTK, _entra
             with self._operacao() as porta:
                 porta.assume_leitor()
                 m = MTK(porta)
-                ck = self._ck3i()
-                if ck is not None:
-                    m.intro_com_ck3i(ck, aviso=lambda t: self._log(t, "aviso"))
-                else:
-                    m.intro_com_espera(aviso=lambda t: self._log(t, "aviso"))
+                _entra(m, self._ck3i(), lambda t: self._log(t, "aviso"))
                 info = m.id_flash()
             self.info_flash = {"status": f"0x{info.status_intro:02X}", "vendor": f"0x{info.fabricante:02X}",
                                "device": f"0x{info.dispositivo:02X}", "nome": info.nome,
@@ -400,9 +410,14 @@ class Api:
                 raise ValueError("Não há Target gravável carregado (FirmwareTool 32).")
             if self.source.chave and self.target.fw.chave != self.source.chave:
                 raise ValueError("A chave do Target é diferente da do Source: faça o Spoof antes de gravar.")
+            if not liteon_erase and (self.pasta_job is None
+                                     or not (self.pasta_job / "dump_original.bin").exists()):
+                raise ValueError("Faça o Read (backup) deste drive antes do Write. Assim, se algo der "
+                                 "errado, o original está guardado na pasta do serviço.")
             if self.pasta_job is None:
                 self.pasta_job = self._nova_pasta_job(self.target.fw, self.target.img)
             (self.pasta_job / "gravado.bin").write_bytes(self.target.img)
+            self._log(f"Write iniciado: {self.target.nome} (chave {self.target.fw.chave_hex}).", "info")
             with self._operacao() as porta:
                 grava_seguro(porta, self.target.img, lambda a, t: self._js("progresso", a, t),
                              lambda m: self._log(m, "aviso"), liteon_erase=bool(liteon_erase),
