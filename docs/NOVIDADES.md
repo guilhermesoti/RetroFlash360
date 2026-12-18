@@ -2,17 +2,21 @@
 
 Baixe o **RetroFlash360.exe** abaixo e rode. Não precisa instalar nada (Windows 10/11).
 Na primeira vez, se aparecer "O Windows protegeu o computador": *Mais informações → Executar assim mesmo*.
+Driver do X360USB PRO / PRO 2: Zadig → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** (uma vez só).
 
-### Antes de ligar o X360USB PRO (uma vez só)
-Zadig (portátil) → *Options → List All Devices* → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** → *Replace Driver*.
+### Novo na 0.3.0
+- **Tela no formato do JungleFlasher**: DVDKey 32, FirmwareTool 32 (Source/Target/Spoof), MTK Flash 32, Opções e log embaixo.
+- **Faixa "Próximo passo"** no topo: diz sempre o que fazer agora.
+- **Read (backup)** cria uma pasta do serviço (data + modelo + serial) com `dump_original.bin`, carrega o dump no **Source**
+  e já carrega no **Target** o stock do mesmo modelo (o mais parecido com o dump).
+- **Spoof Source → Target** com conferência da chave.
+- **Write** e **Lite-On Erase + Write** para Lite-On Phat: destrava SPI, apaga, grava, **lê de volta e compara**, trava SPI.
+  O Write só libera com o Spoof feito (chave do Target = chave do Source).
 
-### O que tem nesta versão (0.2.0)
-- Analisar firmware/dump: Samsung, BenQ, Hitachi, Lite-On Phat e Slim, Dummy do JungleFlasher
-- Chave do console pelo KV ou pela NAND (com CPU key)
-- Casar leitor de troca: Samsung, BenQ, Hitachi (corrige checksum) e Lite-On Phat
-- Detectar o leitor no X360USB PRO (WinUSB)
-- Ler a flash do Lite-On Phat (2 leituras comparadas; não apaga nem grava nada)
+### Como fica o serviço (Lite-On Phat)
+1. MTK Flash 32 → **Read (backup)**.
+2. FirmwareTool 32 → conferir Source/Target → **Spoof Source → Target**.
+3. MTK Flash 32 → **Lite-On Erase + Write** (stock) ou **Write** (já liberado) → desligar/ligar quando o log pedir.
 
 ### Ainda não
-- Gravar/apagar a flash pelo adaptador (depois da leitura confirmada no hardware)
-- Unlock/leitura de BenQ, Samsung e Hitachi; Lite-On Slim 0225/0401/1071
+- DVDKey/SlimKey (chave direto do Lite-On stock), BenQ, Samsung e Hitachi pelo adaptador, Lite-On Slim.

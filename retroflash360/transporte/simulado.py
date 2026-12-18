@@ -105,7 +105,7 @@ class CanalSimulado(CanalUSB):
             self._resposta = bytes([c])
         elif c == 0x40:
             self._resposta = lr.le_dados(p[1]) if lr else b"\xff" * p[1]
-        elif c in (0x50, 0x51, 0x52, 0x53) and hasattr(lr, "pacote_vendor"):
+        elif c in (0x50, 0x51, 0x52, 0x53, 0x54) and hasattr(lr, "pacote_vendor"):
             self._resposta = lr.pacote_vendor(p)
         elif c == 0x41:
             if lr is not None:
@@ -135,6 +135,9 @@ class LeitorMTKSimulado:
         self.buf = bytearray(0x10000)
         self.intros_ate_ok = intro_ok_depois   # simula precisar ligar/desligar o leitor
         self.erros_pagina = 0                   # simula pacotes ruins
+        self.wel = False
+        self.liteon_erase_pedido = False
+        self.apagou = False
 
     def le_reg(self, reg: int) -> int:
         return self.regs[reg]
@@ -145,6 +148,12 @@ class LeitorMTKSimulado:
             self.regs[reg] = valor
             if reg == 8 and valor == 0 and not self.vendor:
                 self.regs[7] = ST_DRDY | 0x10
+            return
+        if valor == 0x80 and self.regs[3] == 0x2E:      # Lite-On Erase
+            self.liteon_erase_pedido = True
+            self.vendor = True
+            self.status_spi = 0x00
+            self.regs[7] = 0x72
             return
         if valor == 0x80 and self.regs[3] == 0x2A:
             if self.intros_ate_ok > 0:
@@ -158,7 +167,8 @@ class LeitorMTKSimulado:
         elif valor == 1:
             self.buf[(self.regs[5] << 8) | self.regs[4]] = self.regs[3]
         elif valor == 0:
-            self.regs[3] = self.buf[(self.regs[5] << 8) | self.regs[4]]
+            end = (self.regs[5] << 8) | self.regs[4]
+            self.regs[3] = self.buf[end] if end != 1 else self.buf[self.BASE + 1]
         elif valor == 5:
             self._spi()
         elif valor == 0x81:
@@ -171,7 +181,16 @@ class LeitorMTKSimulado:
         if op == 0x90:
             self.buf[b + 4], self.buf[b + 5] = self.id_flash
         elif op == 0x05:
-            self.buf[b + 1] = self.status_spi
+            self.buf[b + 1] = self.status_spi | (0x02 if self.wel else 0)
+        elif op == 0x06:
+            self.wel = True
+        elif op == 0x01 and self.wel:
+            self.status_spi = self.buf[b + 1]
+            self.wel = False
+        elif op in (0xC7, 0x60, 0x62) and self.wel and not self.status_spi & 0x0C:
+            self.flash[:] = b"\xff" * len(self.flash)
+            self.wel = False
+            self.apagou = True
         elif op == 0x03:
             pos = (self.buf[b + 1] << 16) | (self.buf[b + 2] << 8) | self.buf[b + 3]
             self.buf[b + 4:b + 0x104] = self.flash[pos:pos + 0x100]
@@ -187,6 +206,13 @@ class LeitorMTKSimulado:
         if c == 0x52:
             self._spi()
             return bytes([0x52, 0, pronto, 0, 0, 0, 0])
+        if c == 0x54:
+            banco, pag = p[3], p[4]
+            if not self.status_spi & 0x0C:
+                pos = banco * 0x10000 + pag * 0x100
+                for i, v in enumerate(p[6:6 + 256]):
+                    self.flash[pos + i] &= v     # flash NOR: gravar só zera bits
+            return bytes([0x54, pronto])
         if c == 0x53:
             dados = bytes(self.buf[self.BASE + 4:self.BASE + 0x104])
             marca = pronto

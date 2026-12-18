@@ -16,9 +16,9 @@ Lizard Toolbox **sem PortIO, sem Windows XP e sem driver antigo**.
 | Ler a chave do **console** (KV_dec, KV_en + CPU key, ou NAND inteira) | qualquer console | ✅ confere pelo número de série |
 | **Casar leitor**: gravar a chave do console num firmware stock | Samsung, BenQ, Hitachi (corrige o checksum), Lite-On Phat | ✅ confere a chave lida de volta |
 | Detectar o leitor pelo **X360USB PRO** no Windows 11 | todos | ✅ no simulador · falta testar no seu adaptador |
-| **Ler a flash (dump)** pelo X360USB PRO, 2 leituras comparadas | Lite-On Phat (DG-16D2S) | ✅ no simulador · falta testar no seu adaptador |
+| **Ler a flash (dump)** pelo X360USB PRO, 2 leituras comparadas | Lite-On Phat (DG-16D2S) | ✅ testado no X360USB PRO 2 |
 | Dump de BenQ e Samsung (unlock + leitura) | — | próximo |
-| Apagar/gravar/verificar a flash | — | depois que a leitura for confirmada no hardware |
+| Gravar a flash (Lite-On Erase, apagar, gravar, conferir) | Lite-On Phat | ✅ no simulador · falta testar no seu adaptador |
 | Lite-On Slim 0225/0401/1071 (segunda criptografia do setor de chave) | — | etapa 2 |
 | Adaptador próprio RetroFlash (RP2040) | — | etapa 3 |
 

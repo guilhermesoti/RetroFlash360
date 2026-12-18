@@ -205,3 +205,42 @@ def test_status_spi_travado():
     assert m.intro() == 0x72
     info = m.id_flash()
     assert info.status_spi == 0x8C and "TRAVADA" in info.resumo()
+
+
+# --- Gravação MTK (Lite-On Phat) no simulador ----------------------------------------------
+
+def test_grava_lite_on_phat_destrava_apaga_grava_confere_e_trava(bib):
+    from retroflash360.mtk import grava_seguro
+    original = arq("Stock firmware", "LiteOn (Phat)", "LiteOn_Pre_13141", "orig-83850C.bin")
+    nova, _ = casa_chave(original, CHAVE_TESTE, bib)
+    porta, leitor = _porta_mtk(original, status_spi=0x8C)
+    avisos = []
+    info = grava_seguro(porta, nova, aviso=avisos.append)
+    assert bytes(leitor.flash) == nova
+    assert leitor.apagou and leitor.status_spi == 0x8C and not leitor.vendor
+    assert any("destravando" in a for a in avisos)
+    assert analisa(bytes(leitor.flash), bib).chave == CHAVE_TESTE
+    assert info.nome.startswith("Winbond")
+
+
+def test_grava_com_liteon_erase(bib):
+    from retroflash360.mtk import grava_seguro
+    original = arq("Stock firmware", "LiteOn (Phat)", "LiteOn_Pre_13141", "orig-83850C.bin")
+    nova, _ = casa_chave(original, CHAVE_TESTE, bib)
+    porta, leitor = _porta_mtk(original, status_spi=0x8C)
+    grava_seguro(porta, nova, liteon_erase=True)
+    assert leitor.liteon_erase_pedido and bytes(leitor.flash) == nova
+
+
+def test_grava_falha_na_conferencia_avisa():
+    from retroflash360.mtk import ErroVendor, MTK, grava_seguro
+    porta, leitor = _porta_mtk(bytes(0x40000))
+    original = MTK.grava_flash
+    def grava_com_defeito(self, img, progresso=None):
+        original(self, img[:-1] + b"\x00", progresso)   # último byte sai errado
+    MTK.grava_flash = grava_com_defeito
+    try:
+        with pytest.raises(ErroVendor, match="CONFERÊNCIA FALHOU"):
+            grava_seguro(porta, b"\x5a" * 0x40000)
+    finally:
+        MTK.grava_flash = original

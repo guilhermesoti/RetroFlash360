@@ -1,12 +1,14 @@
-"""RetroFlash 360 — programa principal (janela moderna com WebView2 do Windows 11).
+"""RetroFlash 360 — programa principal, no formato do JungleFlasher.
 
-A interface é HTML (pasta ui/) mostrada pelo WebView2, que já vem no Windows 11.
-O Python faz o trabalho; o JavaScript só chama os métodos da classe Api.
+Abas: DVDKey 32 · FirmwareTool 32 (Source/Target/Spoof) · MTK Flash 32 · Opções.
+A interface é HTML (pasta ui/) mostrada pelo WebView2 do Windows; o Python faz o trabalho.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+import re
 import sys
 import threading
 import traceback
@@ -20,6 +22,7 @@ from .keyvault import extrai_dvd_key, le_cpu_key
 from .util import hexa
 
 CONFIG = Path.home() / ".retroflash360.json"
+PHAT_DUMMY = {"7485": "74850C", "8385": "83850C", "9345": "93450C", "0251": "02510C"}
 
 
 def pasta_recursos() -> Path:
@@ -27,16 +30,45 @@ def pasta_recursos() -> Path:
     return base / "ui" if (base / "ui").exists() else base / "retroflash360" / "ui"
 
 
-def _fw_dict(nome: str, img: bytes, fw) -> dict:
-    return {
-        "nome": nome, "familia": fw.familia, "modelo": fw.modelo, "versao": fw.versao,
-        "chave": fw.chave_hex, "situacao": fw.chave_situacao,
-        "local": (f"0x{fw.offset_chave:05X}" + (" (espalhada)" if fw.chave_espalhada else ""))
-        if fw.offset_chave is not None else "—",
-        "checksum": None if fw.checksum_ok is None else ("OK" if fw.checksum_ok else "ERRADO"),
-        "identico": fw.stock_identico, "gravavel": fw.pode_gravar, "avisos": fw.avisos,
-        "identidade": strings_identidade(img, fw),
-    }
+class Slot:
+    """Um buffer do FirmwareTool 32 (Source ou Target)."""
+
+    def __init__(self) -> None:
+        self.nome = ""
+        self.img: bytes | None = None
+        self.fw = None
+        self.chave_externa: bytes | None = None   # Source vindo do KV (sem imagem)
+        self.spoofado = False
+
+    @property
+    def chave(self) -> bytes | None:
+        if self.chave_externa is not None:
+            return self.chave_externa
+        if self.fw is not None and self.fw.chave is not None and self.fw.chave_situacao == "ok":
+            return self.fw.chave
+        return None
+
+    def carrega(self, nome: str, img: bytes, bib) -> None:
+        self.nome, self.img, self.fw = nome, img, analisa(img, bib)
+        self.chave_externa, self.spoofado = None, False
+
+    def resumo(self) -> dict:
+        if self.img is None and self.chave_externa is None:
+            return {"vazio": True}
+        fw = self.fw
+        ident = strings_identidade(self.img, fw) if self.img is not None else {}
+        return {
+            "vazio": False, "nome": self.nome,
+            "familia": fw.familia if fw else "Chave do console (KV)",
+            "modelo": fw.modelo if fw else "—", "versao": fw.versao if fw else "—",
+            "chave": hexa(self.chave) if self.chave else (fw.chave_hex if fw else "—"),
+            "situacao": "ok" if self.chave else (fw.chave_situacao if fw else ""),
+            "inquiry": ident.get("inquiry", "—"),
+            "identify": " / ".join(v for k, v in ident.items() if k.startswith("identify") and v) or "—",
+            "checksum": None if not fw or fw.checksum_ok is None else ("OK" if fw.checksum_ok else "ERRADO"),
+            "gravavel": bool(fw and fw.pode_gravar), "spoofado": self.spoofado,
+            "avisos": fw.avisos if fw else [],
+        }
 
 
 class Api:
@@ -44,8 +76,9 @@ class Api:
         self.janela = None
         self.cfg = self._carrega_cfg()
         self.bib: Biblioteca | None = None
-        self.chave: bytes | None = None
-        self.origem_chave = ""
+        self.source, self.target = Slot(), Slot()
+        self.info_flash = None
+        self.pasta_job: Path | None = None
         self._ocupado = threading.Lock()
         if self.cfg.get("biblioteca") and Path(self.cfg["biblioteca"]).is_dir():
             self.bib = Biblioteca.da_pasta(self.cfg["biblioteca"])
@@ -71,135 +104,266 @@ class Api:
     def _log(self, texto: str, tipo: str = "info") -> None:
         self._js("log", texto, tipo)
 
-    def _abrir(self, titulo: str, varios: bool = False, filtro=("Binários (*.bin)", "Todos (*.*)")):
+    def _abrir(self, varios: bool = False) -> list[str]:
         import webview
-        r = self.janela.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=varios, file_types=filtro)
+        r = self.janela.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=varios,
+                                           directory=self.cfg.get("pasta_trabalho", ""),
+                                           file_types=("Firmware (*.bin)", "Todos (*.*)"))
         return list(r) if r else []
 
     def _salvar(self, nome: str) -> str | None:
         import webview
         r = self.janela.create_file_dialog(webview.SAVE_DIALOG, save_filename=nome,
-                                           directory=self.cfg.get("pasta_saida", ""))
+                                           directory=self.cfg.get("pasta_trabalho", ""))
         if not r:
             return None
-        caminho = r if isinstance(r, str) else r[0]
-        self.cfg["pasta_saida"] = str(Path(caminho).parent)
-        self._salva_cfg()
-        return caminho
+        return r if isinstance(r, str) else r[0]
 
     def _seguro(self, f):
         try:
-            return {"ok": True, **(f() or {})}
+            return {"ok": True, **(f() or {}), "estado": self.estado()}
         except Exception as e:  # noqa: BLE001
-            self._log(f"{e}", "erro")
-            return {"ok": False, "erro": str(e), "detalhe": traceback.format_exc(limit=3)}
+            self._log(str(e), "erro")
+            return {"ok": False, "erro": str(e), "detalhe": traceback.format_exc(limit=3),
+                    "estado": self.estado()}
 
-    def _define_chave(self, chave: bytes, origem: str) -> None:
-        self.chave, self.origem_chave = chave, origem
-        self._js("atualizaChave", hexa(chave), origem)
+    def _operacao(self):
+        if not self._ocupado.acquire(blocking=False):
+            raise RuntimeError("Já existe uma operação em andamento no leitor.")
+        return self._ocupado
 
-    # -- chamadas da interface ------------------------------------------------
+    def _pasta_trabalho(self) -> Path:
+        p = Path(self.cfg.get("pasta_trabalho") or (Path.home() / "Documents" / "RetroFlash360"))
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def _nova_pasta_job(self, fw, img: bytes) -> Path:
+        serial = strings_identidade(img, fw).get("identify_serial", "") or "sem-serial"
+        modelo = re.sub(r"[^\w.-]+", "_", f"{fw.modelo}".strip()) or "leitor"
+        nome = f"{dt.datetime.now():%Y-%m-%d_%H%M}_{modelo}_{re.sub(r'[^\w-]+', '', serial)}"
+        p = self._pasta_trabalho() / nome
+        p.mkdir(parents=True, exist_ok=True)
+        return p
+
+    def _proximo_passo(self) -> str:
+        if self.source.chave is None:
+            return "Leia o leitor original (MTK Flash 32 → Read) ou carregue a chave (DVDKey 32 / Source)."
+        if self.target.img is None:
+            return "Carregue o Target: 'Target automático' pega o stock do modelo na biblioteca."
+        if not self.target.spoofado and self.target.chave != self.source.chave:
+            return "Clique em 'Spoof Source → Target' para colocar a chave no Target."
+        return "Target pronto: MTK Flash 32 → Write (Lite-On Erase antes, se for Lite-On stock)."
+
+    # -- estado -------------------------------------------------------------
     def estado(self) -> dict:
-        return {"versao": __version__, "biblioteca": self.cfg.get("biblioteca", ""),
-                "arquivos": self.bib.arquivos if self.bib else 0,
-                "chave": hexa(self.chave) if self.chave else "", "origem": self.origem_chave}
+        return {
+            "versao": __version__,
+            "pasta_trabalho": str(self._pasta_trabalho()),
+            "biblioteca": self.cfg.get("biblioteca", ""),
+            "arquivos": self.bib.arquivos if self.bib else 0,
+            "source": self.source.resumo(), "target": self.target.resumo(),
+            "flash": self.info_flash, "proximo": self._proximo_passo(),
+            "job": str(self.pasta_job) if self.pasta_job else "",
+        }
 
-    def escolher_biblioteca(self) -> dict:
+    def escolher_pasta(self, qual: str) -> dict:
         def f():
             import webview
             r = self.janela.create_file_dialog(webview.FOLDER_DIALOG)
             if not r:
-                return {"cancelado": True}
-            pasta = r[0]
-            self.bib = Biblioteca.da_pasta(pasta)
-            self.cfg["biblioteca"] = pasta
+                return {}
+            self.cfg[qual] = r[0]
             self._salva_cfg()
-            self._log(f"Biblioteca carregada: {self.bib.arquivos} firmwares de referência.", "ok")
-            return self.estado()
+            if qual == "biblioteca":
+                self.bib = Biblioteca.da_pasta(r[0])
+                self._log(f"Biblioteca: {self.bib.arquivos} firmwares de referência.", "ok")
+            return {}
         return self._seguro(f)
 
-    def analisar(self) -> dict:
+    # -- FirmwareTool 32 ----------------------------------------------------
+    def abrir(self, qual: str) -> dict:
         def f():
-            itens = []
-            for nome in self._abrir("Firmware ou dump", varios=True):
-                img = Path(nome).read_bytes()
-                fw = analisa(img, self.bib)
-                itens.append(_fw_dict(Path(nome).name, img, fw))
-                if fw.chave is not None and fw.chave_situacao == "ok":
-                    self._define_chave(fw.chave, Path(nome).name)
-            return {"itens": itens}
+            arqs = self._abrir()
+            if not arqs:
+                return {}
+            slot = self.source if qual == "source" else self.target
+            slot.carrega(Path(arqs[0]).name, Path(arqs[0]).read_bytes(), self.bib)
+            self._log(f"{qual.capitalize()}: {slot.fw.familia} {slot.fw.modelo} — chave {slot.fw.chave_hex}",
+                      "ok" if slot.fw.chave_situacao == "ok" else "aviso")
+            return {}
         return self._seguro(f)
 
+    def target_automatico(self) -> dict:
+        def f():
+            self._carrega_target_auto()
+            return {}
+        return self._seguro(f)
+
+    def _carrega_target_auto(self) -> None:
+        if self.bib is None:
+            raise ValueError("Escolha a pasta de firmwares stock (Opções) para o Target automático.")
+        fw, img = self.source.fw, self.source.img
+        if fw is None or img is None:
+            raise ValueError("Carregue o Source primeiro.")
+        familia, modelo = fw.familia, fw.modelo
+        if familia.startswith("Dummy"):
+            m = re.search(r"(DG-16D\dS)\s+(\w{4})", fw.modelo)
+            if m:
+                ver = PHAT_DUMMY.get(m.group(2), m.group(2))
+                tipo = "Phat" if m.group(1) == "DG-16D2S" else "Slim"
+                familia, modelo = f"Lite-On {m.group(1)} ({tipo})", f"{m.group(1)} {ver}"
+        achado = self.bib.melhor_stock(familia, modelo, img)
+        if not achado:
+            raise ValueError(f"Não achei stock de {modelo} na biblioteca.")
+        nome, stock = achado
+        self.target.carrega(Path(nome).name, stock, self.bib)
+        self._log(f"Target automático: {nome}", "ok")
+
+    def spoof(self) -> dict:
+        def f():
+            chave = self.source.chave
+            if chave is None:
+                raise ValueError("O Source não tem chave válida.")
+            if self.target.img is None:
+                raise ValueError("Carregue o Target.")
+            nova, _ = casa_chave(self.target.img, chave, self.bib)
+            nome = self.target.nome
+            self.target.carrega(nome, nova, self.bib)
+            self.target.spoofado = True
+            self._log(f"Spoof feito: chave {hexa(chave)} no Target ({nome}) — conferida.", "ok")
+            if self.pasta_job:
+                (self.pasta_job / f"target_spoof_{nome}").write_bytes(nova)
+            return {}
+        return self._seguro(f)
+
+    def salvar_target(self) -> dict:
+        def f():
+            if self.target.img is None:
+                raise ValueError("Target vazio.")
+            saida = self._salvar(f"spoof_{self.target.nome}")
+            if saida:
+                Path(saida).write_bytes(self.target.img)
+                self._log(f"Target salvo em {saida}", "ok")
+            return {}
+        return self._seguro(f)
+
+    def limpar(self, qual: str) -> dict:
+        if qual == "source":
+            self.source = Slot()
+        else:
+            self.target = Slot()
+        return self._seguro(lambda: {})
+
+    # -- DVDKey 32 ----------------------------------------------------------
     def chave_kv(self, cpu_txt: str) -> dict:
         def f():
-            arqs = self._abrir("KV ou NAND")
+            arqs = self._abrir()
             if not arqs:
-                return {"cancelado": True}
+                return {}
             cpu = le_cpu_key(cpu_txt) if cpu_txt.strip() else None
             res = extrai_dvd_key(Path(arqs[0]).read_bytes(), cpu)
-            self._define_chave(res.dvd_key, f"KV do console {res.serial_console}")
-            self._log(f"Console {res.serial_console}: DVD key {hexa(res.dvd_key)}", "ok")
-            return {"serial": res.serial_console, "chave": hexa(res.dvd_key)}
+            self.source = Slot()
+            self.source.nome, self.source.chave_externa = f"KV do console {res.serial_console}", res.dvd_key
+            self._log(f"Console {res.serial_console}: DVD key {hexa(res.dvd_key)} → Source", "ok")
+            return {}
         return self._seguro(f)
 
-    def definir_chave(self, texto: str) -> dict:
+    def chave_manual(self, texto: str) -> dict:
         def f():
             chave = bytes.fromhex(texto.replace(" ", ""))
             if len(chave) != 16:
                 raise ValueError("A chave tem 32 caracteres hexadecimais.")
-            self._define_chave(chave, "digitada")
+            self.source = Slot()
+            self.source.nome, self.source.chave_externa = "chave digitada", chave
+            self._log(f"Chave {hexa(chave)} → Source", "ok")
             return {}
         return self._seguro(f)
 
-    def casar(self) -> dict:
-        def f():
-            if self.chave is None:
-                raise ValueError("Carregue a chave primeiro (dump, Dummy, KV ou digitada).")
-            arqs = self._abrir("Firmware STOCK do leitor de troca")
-            if not arqs:
-                return {"cancelado": True}
-            nova, fw = casa_chave(Path(arqs[0]).read_bytes(), self.chave, self.bib)
-            saida = self._salvar(f"casado_{hexa(self.chave)[:8]}_{Path(arqs[0]).name}")
-            if not saida:
-                return {"cancelado": True}
-            Path(saida).write_bytes(nova)
-            self._log(f"Imagem casada salva em {saida}", "ok")
-            return {"saida": saida, "fw": _fw_dict(Path(saida).name, nova, fw)}
-        return self._seguro(f)
-
-    def detectar(self) -> dict:
+    # -- MTK Flash 32 -------------------------------------------------------
+    def drive_properties(self) -> dict:
         def f():
             from .ata import detecta
             from .transporte.x360usb import X360USBPro
-            with self._ocupado, X360USBPro() as porta:
+            with self._operacao(), X360USBPro() as porta:
                 info = detecta(porta)
-            self._log(f"Leitor: {info.familia} — {info.modelo} fw {info.firmware}", "ok")
-            return {"familia": info.familia, "modelo": info.modelo, "firmware": info.firmware,
-                    "serial": info.serial, "inquiry": f"{info.fabricante} {info.produto} {info.revisao}"}
+            self._log(f"Drive: {info.fabricante} {info.produto} {info.revisao} — {info.familia}", "ok")
+            return {"drive": {"vendor": info.fabricante, "modelo": info.produto, "rev": info.revisao,
+                              "familia": info.familia, "serial": info.serial}}
         return self._seguro(f)
 
-    def dump(self, leituras: int = 2) -> dict:
+    def mtk_intro(self) -> dict:
+        def f():
+            from .mtk import MTK
+            from .transporte.x360usb import X360USBPro
+            with self._operacao(), X360USBPro() as porta:
+                porta.assume_leitor()
+                m = MTK(porta)
+                m.intro_com_espera(aviso=lambda t: self._log(t, "aviso"))
+                info = m.id_flash()
+            self.info_flash = {"status": f"0x{info.status_intro:02X}", "vendor": f"0x{info.fabricante:02X}",
+                               "device": f"0x{info.dispositivo:02X}", "nome": info.nome,
+                               "spi": f"0x{info.status_spi:02X}" if info.status_spi is not None else "—"}
+            self._log("Drive em modo vendor. " + info.resumo().replace("\n", " · "), "ok")
+            return {}
+        return self._seguro(f)
+
+    def mtk_outro(self) -> dict:
+        def f():
+            from .mtk import MTK
+            from .transporte.x360usb import X360USBPro
+            with self._operacao(), X360USBPro() as porta:
+                st = MTK(porta).outro()
+            self.info_flash = None
+            self._log(f"Outro enviado (status 0x{st:02X}).", "ok")
+            return {}
+        return self._seguro(f)
+
+    def mtk_ler(self) -> dict:
         def f():
             from .mtk import dump_seguro
             from .transporte.x360usb import X360USBPro
-            if not self._ocupado.acquire(blocking=False):
-                raise RuntimeError("Já existe uma operação em andamento.")
-            try:
-                with X360USBPro() as porta:
-                    img, info = dump_seguro(porta, lambda a, t: self._js("progresso", a, t),
-                                            lambda m: self._log(m, "aviso"), int(leituras))
-            finally:
-                self._ocupado.release()
-            self._log(info.resumo().replace("\n", " · "), "ok")
+            with self._operacao(), X360USBPro() as porta:
+                img, info = dump_seguro(porta, lambda a, t: self._js("progresso", a, t),
+                                        lambda m: self._log(m, "aviso"), 2)
             fw = analisa(img, self.bib)
-            if fw.chave is not None and fw.chave_situacao == "ok":
-                self._define_chave(fw.chave, "dump do leitor")
-            saida = self._salvar("dump_leitor.bin")
-            if saida:
-                Path(saida).write_bytes(img)
-                self._log(f"Dump salvo em {saida}", "ok")
-            return {"fw": _fw_dict("dump do leitor", img, fw), "saida": saida}
+            self.pasta_job = self._nova_pasta_job(fw, img)
+            (self.pasta_job / "dump_original.bin").write_bytes(img)
+            self._log(f"Backup salvo: {self.pasta_job / 'dump_original.bin'}", "ok")
+            self.source.carrega("dump_original.bin", img, self.bib)
+            self._log(f"Source: {fw.familia} {fw.modelo} — chave {fw.chave_hex} [{fw.chave_situacao}]",
+                      "ok" if fw.chave_situacao == "ok" else "aviso")
+            if self.bib is not None and self.target.img is None:
+                try:
+                    self._carrega_target_auto()
+                except ValueError as e:
+                    self._log(str(e), "aviso")
+            return {}
         return self._seguro(f)
+
+    def mtk_gravar(self, liteon_erase: bool = False) -> dict:
+        def f():
+            from .mtk import grava_seguro
+            from .transporte.x360usb import X360USBPro
+            if self.target.img is None or not self.target.fw.pode_gravar:
+                raise ValueError("Não há Target gravável carregado (FirmwareTool 32).")
+            if self.source.chave and self.target.fw.chave != self.source.chave:
+                raise ValueError("A chave do Target é diferente da do Source: faça o Spoof antes de gravar.")
+            if self.pasta_job is None:
+                self.pasta_job = self._nova_pasta_job(self.target.fw, self.target.img)
+            (self.pasta_job / "gravado.bin").write_bytes(self.target.img)
+            with self._operacao(), X360USBPro() as porta:
+                grava_seguro(porta, self.target.img, lambda a, t: self._js("progresso", a, t),
+                             lambda m: self._log(m, "aviso"), liteon_erase=bool(liteon_erase))
+            self._log("GRAVADO E CONFERIDO. Pode desligar o leitor e montar no console.", "ok")
+            return {}
+        return self._seguro(f)
+
+    def abrir_pasta_job(self) -> dict:
+        import os
+        p = self.pasta_job or self._pasta_trabalho()
+        if hasattr(os, "startfile"):
+            os.startfile(p)  # type: ignore[attr-defined]
+        return self._seguro(lambda: {})
 
 
 def main() -> None:
@@ -207,8 +371,8 @@ def main() -> None:
     api = Api()
     janela = webview.create_window("RetroFlash 360 — Retrogames Patos de Minas",
                                    str(pasta_recursos() / "index.html"), js_api=api,
-                                   width=1180, height=760, min_size=(960, 620),
-                                   background_color="#0f1115")
+                                   width=1120, height=780, min_size=(980, 680),
+                                   background_color="#ECE9D8")
     api.janela = janela
     webview.start()
 

@@ -1,8 +1,8 @@
 """Modo vendor dos leitores com chip MediaTek (Lite-On Phat DG-16D2S e BenQ VAD6038).
 
-ETAPA ATUAL: só LEITURA (intro, ID da flash, status SPI, dump de 256 KB, outro).
-Nada aqui apaga ou grava a flash do leitor. Gravar entra depois de a leitura ser
-confirmada no seu X360USB PRO.
+Leitura (intro, ID da flash, status SPI, dump de 256 KB, outro) confirmada no
+X360USB PRO 2. Gravação (Lite-On Erase, destravar SPI, apagar, gravar, conferir)
+segue a mesma sequência do JungleFlasher, com leitura de volta e comparação no fim.
 
 Como funciona:
   intro: LBA baixo = 0x2A e comando 0x80. O leitor responde com status
@@ -177,9 +177,97 @@ class MTK:
         return info
 
     def status_spi(self) -> int:
+        # O JungleFlasher lê o status no endereço vendor 1 (não 0x8801).
         self.escreve_vendor(0x8800, 0x05)
         self.executa_spi(1, 0, 1, 0)
-        return self.le_vendor(0x8801)
+        return self.le_vendor(0x0001)
+
+    def _espera_status_spi(self, valor: int, segundos: float = 30.0) -> None:
+        limite = time.monotonic() + segundos
+        while time.monotonic() < limite:
+            if self.status_spi() == valor:
+                return
+        raise ErroVendor(f"A flash não chegou ao status 0x{valor:02X} a tempo.")
+
+    def destrava_spi(self) -> int:
+        """Zera o registrador de status da flash (tira a proteção 0x8C)."""
+        self.escreve_vendor(0x8800, 0x06)
+        self.executa_spi(1, 0, 0, 0)
+        self.escreve_vendor(0x8800, 0x01)
+        self.escreve_vendor(0x8801, 0x00)
+        self.executa_spi(2, 0, 0, 0)
+        time.sleep(0.5)
+        return self.status_spi()
+
+    def trava_spi(self) -> int:
+        self.escreve_vendor(0x8800, 0x06)
+        self.executa_spi(1, 0, 0, 0)
+        self.escreve_vendor(0x8800, 0x01)
+        self.escreve_vendor(0x8801, 0x8C)
+        self.executa_spi(2, 0, 0, 0)
+        time.sleep(0.5)
+        return self.status_spi()
+
+    def apaga_flash(self, fabricante: int) -> None:
+        """Apaga a flash inteira (write enable + chip erase)."""
+        if self.pronto != PRONTO_LITEON:
+            raise ErroVendor("Apagar pelo modo 0x73 (BenQ) ainda não está liberado.")
+        self.escreve_vendor(0x8800, 0x06)
+        self.executa_spi(1, 0, 0, 0)
+        self._espera_status_spi(0x02, 10)
+        cmd = {0xBF: 0x60, 0x1F: 0x62}.get(fabricante, 0xC7)
+        self.escreve_vendor(0x8800, cmd)
+        self.executa_spi(1, 0, 0, 0)
+        self._espera_status_spi(0x00, 60)
+
+    def _grava_pagina_usb(self, banco: int, pagina: int, dados: bytes) -> None:
+        pac = bytes([0x54, self.pronto, 2, banco, pagina, 0]) + dados
+        for _ in range(8):
+            r = self.p.pacote_bruto(pac, 2)
+            if len(r) >= 2 and r[0] == 0x54 and r[1] == self.pronto:
+                return
+        raise ErroVendor(f"Falha gravando banco {banco} página {pagina}.")
+
+    def grava_flash(self, img: bytes, progresso: Progresso | None = None) -> None:
+        if len(img) != 0x40000:
+            raise ErroVendor("A imagem para gravar precisa ter 256 KB.")
+        total = 4 * 256
+        for banco in range(4):
+            for pagina in range(256):
+                pos = banco * 0x10000 + pagina * 0x100
+                self._grava_pagina_usb(banco, pagina, img[pos:pos + 0x100])
+                if progresso:
+                    progresso(banco * 256 + pagina + 1, total)
+
+    def liteon_erase(self, aviso: Callable[[str], None] | None = None, segundos: float = 15.0) -> int:
+        """O "Lite-On Erase" do JungleFlasher: libera um Lite-On Phat stock para gravação.
+
+        ATENÇÃO: apaga o firmware do leitor. Só use com a chave já guardada (Source).
+        Depois do comando, desligue e ligue o leitor uma vez, rápido.
+        """
+        self.p.escreve_reg(6, self.dev)
+        time.sleep(0.5)
+        self.p.escreve_reg(6, self.dev)
+        self.p.escreve_reg(3, 0x2E)
+        self.p.escreve_reg(7, 0x80)
+        if aviso:
+            aviso("Lite-On Erase enviado. DESLIGUE e LIGUE o leitor uma vez, rápido.")
+        time.sleep(3)
+        st = self.p.le_reg(7) & 0xFF
+        limite = time.monotonic() + segundos
+        while st not in (0x72, 0xF2):
+            if time.monotonic() > limite:
+                raise ErroVendor(f"O leitor não voltou depois do Lite-On Erase (status 0x{st:02X}).")
+            self.p.escreve_reg(6, self.dev)
+            time.sleep(0.5)
+            self.p.escreve_reg(3, 0x2E)
+            self.p.escreve_reg(7, 0x80)
+            st = self.p.le_reg(7) & 0xFF
+        time.sleep(0.25)
+        self.outro()
+        time.sleep(0.25)
+        self.pronto = PRONTO_LITEON
+        return self.intro()
 
     # -- leitura rápida pelos pacotes do X360USB PRO ---------------------------
     def _escreve_bytes_vendor_usb(self, endereco: int, dados: bytes) -> None:
@@ -223,6 +311,46 @@ class MTK:
                 if progresso:
                     progresso(banco * 256 + pagina + 1, total)
         return bytes(img)
+
+
+def grava_seguro(porta: PortaATA, img: bytes, progresso: Progresso | None = None,
+                 aviso: Callable[[str], None] | None = None, liteon_erase: bool = False) -> InfoFlash:
+    """[Lite-On Erase] + intro + destrava + apaga + grava + lê de volta e compara + trava + outro."""
+    porta.assume_leitor()
+    m = MTK(porta)
+    if liteon_erase:
+        m.liteon_erase(aviso)
+    else:
+        m.intro_com_espera(aviso=aviso)
+    try:
+        info = m.id_flash()
+        if not info.conhecida:
+            raise ErroVendor(f"Chip de flash desconhecido ({info.fabricante:02X} {info.dispositivo:02X}); "
+                             "gravação cancelada.")
+        if info.status_spi:
+            if aviso:
+                aviso(f"Flash protegida (status 0x{info.status_spi:02X}): destravando...")
+            if m.destrava_spi() != 0:
+                raise ErroVendor("Não consegui destravar a flash. Faça o Lite-On Erase primeiro.")
+        if aviso:
+            aviso("Apagando a flash...")
+        m.apaga_flash(info.fabricante)
+        if aviso:
+            aviso("Gravando...")
+        m.grava_flash(img, progresso)
+        if aviso:
+            aviso("Conferindo (lendo de volta)...")
+        lido = m.le_flash(progresso)
+        if lido != img:
+            dif = sum(a != b for a, b in zip(lido, img))
+            raise ErroVendor(f"CONFERÊNCIA FALHOU: {dif} bytes diferentes. Não desligue: grave de novo.")
+        m.trava_spi()
+        return info
+    finally:
+        try:
+            m.outro()
+        except (ErroTransporte, ErroVendor):
+            pass
 
 
 def dump_seguro(porta: PortaATA, progresso: Progresso | None = None,

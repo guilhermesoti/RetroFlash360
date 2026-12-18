@@ -45,11 +45,17 @@ def _md5(b: bytes) -> str:
     return hashlib.md5(b).hexdigest()
 
 
+def _parece_cfw(nome: str) -> bool:
+    base = Path(nome).stem.upper()
+    return base.startswith(("LT", "IX", "CFW")) or "LTPLUS" in base or "LTU" in base
+
+
 class Biblioteca:
     def __init__(self) -> None:
         self._assinaturas: dict[tuple[int, str], Referencia] = {}
         self._md5: dict[str, str] = {}
         self._imagens: dict[str, bytes] = {}
+        self._stocks: list[tuple[str, str, str, bytes]] = []   # (familia, modelo, nome, imagem)
         self.arquivos = 0
 
     @classmethod
@@ -64,12 +70,19 @@ class Biblioteca:
         self.arquivos += 1
         self._md5.setdefault(_md5(img), nome)
         if procura_inquiry(img, 0x2000, 0x3000) >= 0:
-            return  # imagem em texto puro: não precisa de assinatura
+            # texto puro: guarda como stock (se não for CFW) para o "Target automático"
+            if not _parece_cfw(nome):
+                from .firmware import analisa
+                fw = analisa(img)
+                if fw.pode_gravar and fw.offset_chave is not None:
+                    self._stocks.append((fw.familia, fw.modelo, nome, img))
+            return
         base = Path(nome).stem
         for padrao, familia, modelo in _NOMES_LITEON:
             if re.search(padrao, base, re.I) and "LT" not in base.upper().replace("LITEON", ""):
                 ref = Referencia(nome, familia, modelo)
                 self._imagens[nome] = img
+                self._stocks.append((familia, modelo, nome, img))
                 for off in (0x14000, 0x14100):
                     self._assinaturas.setdefault((off, _md5(img[off:off + 0x100])), ref)
                 return
@@ -88,6 +101,13 @@ class Biblioteca:
         base = self._imagens[ref.arquivo]
         ignorar = {setor + p for p in LITEON_POSICOES_CHAVE}
         return sum(1 for i, (a, b) in enumerate(zip(img, base)) if a != b and i not in ignorar)
+
+    def melhor_stock(self, familia: str, modelo: str, img_origem: bytes) -> tuple[str, bytes] | None:
+        """Stock do mesmo modelo mais parecido com o dump de origem (menos bytes diferentes)."""
+        cand = [(n, i) for f, m, n, i in self._stocks if f == familia and m == modelo]
+        if not cand:
+            return None
+        return min(cand, key=lambda c: sum(a != b for a, b in zip(c[1], img_origem)))
 
     def identico(self, img: bytes) -> str | None:
         return self._md5.get(_md5(img))
