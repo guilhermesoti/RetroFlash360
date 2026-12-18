@@ -4,6 +4,14 @@ Baixe o **RetroFlash360.exe** abaixo e rode. Não precisa instalar nada (Windows
 Na primeira vez, se aparecer "O Windows protegeu o computador": *Mais informações → Executar assim mesmo*.
 Driver do X360USB PRO / PRO 2: Zadig → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** (uma vez só).
 
+### Novo na 0.5.0: Key C/R (LTU2), casar a placa com outro console
+- FirmwareTool 32 → **Key C/R (LTU2)…**: escolha a pasta `Extracts-<serial>` do J-Runner (`key.bin` + `C-R.bin`).
+  A base é o **backup da própria placa** (Read), então só mudam a área de C/R (0x2D900) e os 16 bytes da chave.
+- Se a pasta tiver `KV_dec.bin`, o programa confere se o `key.bin` é mesmo daquele console.
+- Testado no X360USB PRO2: LTU2 azul casada com o console 064241424343 (Corona 4GB). Read final: chave do
+  console e C-R.bin dentro da placa, idêntica ao Target gravado.
+- Chave do console também conferida pela NAND inteira (48 MB, Corona) + CPU key.
+
 ### Novo na 0.4.1 (gravação comprovada no X360USB PRO2: LTU2 azul regravada e conferida)
 - **Write confere o apagado**: depois do erase, lê páginas dos 4 bancos e só grava se estiverem vazias (0xFF).
   Antes, se o erase falhasse sem avisar e os dados fossem iguais, a conferência passaria do mesmo jeito.

@@ -364,3 +364,44 @@ def test_write_exige_backup_e_registro_do_servico(bib, tmp_path):
     assert _chama(api.mtk_gravar, False)["ok"]
     reg = (api.pasta_job / "registro.txt").read_text(encoding="utf-8")
     assert "GRAVADO E CONFERIDO" in reg and "apagada e conferida" in reg
+
+
+# --- Key C/R (LTU2) ---------------------------------------------------------------------------
+
+def test_key_cr_ltu2_so_muda_cr_e_chave():
+    from retroflash360.casar import CR_OFFSET, casa_ltu2
+    bib = Biblioteca.da_pasta(JF / "firmware")
+    base = arq("firmware", "LTU2-0500-v1.0.bin")
+    cr = bytes((i * 7) & 0xFF for i in range(9538))
+    nova, fw = casa_ltu2(base, CHAVE_TESTE, cr, bib)
+    assert fw.chave == CHAVE_TESTE and nova[CR_OFFSET:CR_OFFSET + 9538] == cr
+    fora = [i for i, (a, b) in enumerate(zip(base, nova)) if a != b and not CR_OFFSET <= i < CR_OFFSET + 9538]
+    assert len(fora) <= 16
+    with pytest.raises(ErroCasar, match="9538"):
+        casa_ltu2(base, CHAVE_TESTE, cr[:100], bib)
+    with pytest.raises(ErroCasar, match="LTU2"):
+        casa_ltu2(arq("Stock firmware", "Hitachi (Phat)", "orig47.bin"), CHAVE_TESTE, cr, bib)
+
+
+def test_key_cr_pela_tela_grava_e_confere_kv(tmp_path):
+    from retroflash360.app import Api
+    flash, leitor, porta, ck3i, _ = _ltu2_simulado()
+    extr = tmp_path / "Extracts-123"
+    extr.mkdir()
+    kv = bytearray(arq(EXTRATO.name, "KV_dec.bin"))
+    chave = bytes(kv[0x100:0x110])
+    (extr / "key.bin").write_bytes(chave)
+    (extr / "C-R.bin").write_bytes(b"\x42" * 9538)
+    (extr / "KV_dec.bin").write_bytes(bytes(kv))
+    api = Api()
+    api.bib, api.cfg = Biblioteca.da_pasta(JF / "firmware"), {"pasta_trabalho": str(tmp_path / "s")}
+    api.fabrica_porta, api.fabrica_ck3i = porta, ck3i
+    assert _chama(api.mtk_ler)["ok"]
+    r = _chama(api.key_cr, str(extr))
+    assert r["ok"], r.get("erro")
+    assert r["estado"]["target"]["chave"] == chave.hex().upper()
+    r = _chama(api.mtk_gravar, False)
+    assert r["ok"], r.get("erro")
+    assert analisa(bytes(leitor.flash), api.bib).chave == chave
+    (extr / "key.bin").write_bytes(CHAVE_TESTE)                 # key.bin trocado: tem de recusar
+    assert not _chama(api.key_cr, str(extr))["ok"]

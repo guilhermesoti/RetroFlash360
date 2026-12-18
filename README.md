@@ -19,6 +19,7 @@ Lizard Toolbox **sem PortIO, sem Windows XP e sem driver antigo**.
 | **Ler a flash (dump)** pelo X360USB PRO, 2 leituras comparadas | Lite-On Phat (DG-16D2S) | ✅ testado no X360USB PRO 2 |
 | Intro com **CK3i** (liga/desliga o drive e pega a janela da partida) | LTU2 azul (controlador de Phat) | ✅ testado no X360USB PRO2 |
 | Reconhecer LTU / LTU2 (modelo e chave) | LTU2 | ✅ dump real reconhecido |
+| **Key C/R (LTU2)**: casar a placa com outro console (key.bin + C-R.bin do J-Runner) | LTU2 | ✅ testado no X360USB PRO2 |
 | Dump de BenQ e Samsung (unlock + leitura) | — | próximo |
 | Gravar a flash (apagar, conferir 0xFF, gravar, conferir) | Lite-On Phat / LTU2 azul | ✅ testado no X360USB PRO2 (LTU2 regravada e conferida) |
 | Lite-On Slim 0225/0401/1071 (segunda criptografia do setor de chave) | — | etapa 2 |

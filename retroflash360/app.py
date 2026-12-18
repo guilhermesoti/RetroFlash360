@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import __version__
 from .biblioteca import Biblioteca
-from .casar import casa_chave
+from .casar import casa_chave, casa_ltu2
 from .firmware import analisa, strings_identidade
 from .keyvault import extrai_dvd_key, le_cpu_key
 from .util import hexa
@@ -174,8 +174,8 @@ class Api:
         if self.source.chave is None:
             return "Leia o leitor original (MTK Flash 32 → Read) ou carregue a chave (DVDKey 32 / Source)."
         if self.source.fw is not None and "LTU" in self.source.fw.familia and not self.target.spoofado:
-            return ("LTU/LTU2: backup feito. Para regravar ESTE drive use 'Restaurar backup' e depois Write "
-                    "(com CK3i). Casar com outro console (Key C/R) ainda não está disponível.")
+            return ("LTU2: backup feito. Para casar com um console use 'Key C/R (LTU2)' e escolha a pasta "
+                    "Extracts-<serial> do J-Runner (key.bin + C-R.bin); para regravar o mesmo use 'Restaurar backup'.")
         if self.target.img is None:
             return "Carregue o Target: 'Target automático' pega o stock do modelo na biblioteca."
         if not self.target.spoofado and self.target.chave != self.source.chave:
@@ -303,6 +303,40 @@ class Api:
             return {}
         return self._seguro(f)
 
+    def key_cr(self, pasta: str | None = None) -> dict:
+        """Key C/R (LTU2): pasta de extração do J-Runner (key.bin + C-R.bin) -> Target casado,
+        usando como base o backup da própria placa (Source)."""
+        def f():
+            nonlocal pasta
+            if pasta is None:
+                import webview
+                r = self.janela.create_file_dialog(webview.FOLDER_DIALOG)
+                if not r:
+                    return {}
+                pasta = r[0]
+            p = Path(pasta)
+            if self.source.img is None or self.source.fw.familia != "Lite-On LTU2":
+                raise ValueError("Faça primeiro o Read (backup) da placa LTU2: ela é a base do Key C/R.")
+            arq_chave, arq_cr = p / "key.bin", p / "C-R.bin"
+            if not arq_chave.exists() or not arq_cr.exists():
+                raise ValueError(f"Não achei key.bin e C-R.bin em {p} (pasta Extracts-<serial> do J-Runner).")
+            chave = arq_chave.read_bytes()[:16]
+            kv = p / "KV_dec.bin"
+            if kv.exists():
+                res = extrai_dvd_key(kv.read_bytes())
+                if res.dvd_key != chave:
+                    raise ValueError("key.bin não bate com o KV_dec.bin da mesma pasta. Confira os arquivos.")
+                self._log(f"Chave conferida com o KV do console {res.serial_console}.", "ok")
+            nova, fw = casa_ltu2(self.source.img, chave, arq_cr.read_bytes(), self.bib)
+            nome = f"keycr_{p.name}.bin"
+            self.target.carrega(nome, nova, self.bib)
+            self.target.spoofado = True
+            if self.pasta_job:
+                (self.pasta_job / nome).write_bytes(nova)
+            self._log(f"Key C/R pronto: chave {hexa(chave)} + C-R.bin de {p.name} no Target.", "ok")
+            return {}
+        return self._seguro(f)
+
     def salvar_target(self) -> dict:
         def f():
             if self.target.img is None:
@@ -408,7 +442,8 @@ class Api:
             from .mtk import grava_seguro
             if self.target.img is None or not self.target.fw.pode_gravar:
                 raise ValueError("Não há Target gravável carregado (FirmwareTool 32).")
-            if self.source.chave and self.target.fw.chave != self.source.chave:
+            if (self.source.chave and self.target.fw.chave != self.source.chave
+                    and not self.target.nome.startswith("keycr_")):
                 raise ValueError("A chave do Target é diferente da do Source: faça o Spoof antes de gravar.")
             if not liteon_erase and (self.pasta_job is None
                                      or not (self.pasta_job / "dump_original.bin").exists()):

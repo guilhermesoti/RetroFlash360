@@ -73,3 +73,35 @@ def casa_chave(destino: bytes, chave: bytes, biblioteca=None,
     if conf.chave != chave:
         raise ErroCasar("Conferência falhou: a chave lida de volta não é a gravada.")
     return nova, conf
+
+
+# ---------------------------------------------------------------------------
+# Key C/R (LTU2): casar uma placa LTU2 com outro console
+
+CR_TAMANHO = 9538          # C-R.bin do J-Runner/JungleFlasher
+CR_OFFSET = 0x2D900        # onde a LTU2 guarda os desafios/respostas do console
+
+
+def casa_ltu2(base: bytes, chave: bytes, cr: bytes, biblioteca=None) -> tuple[bytes, Firmware]:
+    """Como o "Key C/R" do JungleFlasher para LTU2: C-R.bin inteiro em 0x2D900 e a chave do console
+    espalhada no setor de chave (0x1C000). `base` deve ser o backup da PRÓPRIA placa, que já tem os
+    dados de série dela; só a área de C/R e os 16 bytes da chave mudam."""
+    if len(chave) != 16 or chave in (b"\x00" * 16, b"\xff" * 16):
+        raise ErroCasar("Chave do console inválida.")
+    if len(cr) != CR_TAMANHO:
+        raise ErroCasar(f"C-R.bin com {len(cr)} bytes; o certo é {CR_TAMANHO}.")
+    fw = analisa(base, biblioteca)
+    if fw.familia != "Lite-On LTU2" or fw.offset_chave is None:
+        raise ErroCasar(f"A base precisa ser um firmware LTU2 (é {fw.familia} {fw.modelo}).")
+    img = bytearray(base)
+    img[CR_OFFSET:CR_OFFSET + CR_TAMANHO] = cr
+    grava_chave_espalhada(img, fw.offset_chave, chave)
+    nova = bytes(img)
+    conf = analisa(nova, biblioteca)
+    if conf.chave != chave or nova[CR_OFFSET:CR_OFFSET + CR_TAMANHO] != cr:
+        raise ErroCasar("Conferência do Key C/R falhou.")
+    fora = sum(1 for i, (a, b) in enumerate(zip(base, nova))
+               if a != b and not CR_OFFSET <= i < CR_OFFSET + CR_TAMANHO)
+    if fora > 16:
+        raise ErroCasar(f"O Key C/R mexeu em {fora} bytes fora da área de C/R (esperado: só os 16 da chave).")
+    return nova, conf
