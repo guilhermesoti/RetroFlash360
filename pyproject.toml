@@ -1,0 +1,15 @@
+[project]
+name = "retroflash360"
+version = "0.2.0"
+description = "Ferramenta moderna para leitores de Xbox 360 (Retrogames Patos de Minas)"
+requires-python = ">=3.10"
+dependencies = ["pyusb>=1.2", "libusb-package>=1.0", "pywebview>=5"]
+
+[project.scripts]
+retroflash = "retroflash360.cli:main"
+
+[project.gui-scripts]
+retroflash360 = "retroflash360.app:main"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

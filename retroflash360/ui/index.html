@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>RetroFlash 360</title>
+<style>
+  :root{--bg:#0f1115;--painel:#171a21;--painel2:#1e222b;--borda:#2a2f3a;--texto:#e6e8ee;--fraco:#8b93a5;
+        --verde:#3ddc84;--verdeEsc:#1f7a4a;--amarelo:#f5c451;--vermelho:#ff6b6b;--azul:#6aa8ff}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--texto);
+       display:grid;grid-template-columns:230px 1fr;grid-template-rows:1fr 190px;height:100vh;overflow:hidden}
+  nav{grid-row:1/3;background:var(--painel);border-right:1px solid var(--borda);padding:18px 12px;display:flex;flex-direction:column;gap:4px}
+  .marca{display:flex;align-items:center;gap:10px;padding:4px 8px 18px}
+  .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,var(--verde),#0d8a4f);
+        display:grid;place-items:center;font-weight:800;color:#06140c}
+  .marca b{display:block;font-size:15px}.marca small{color:var(--fraco);font-size:11px}
+  nav button{all:unset;cursor:pointer;padding:10px 12px;border-radius:8px;color:var(--fraco);font-size:14px}
+  nav button:hover{background:var(--painel2);color:var(--texto)}
+  nav button.ativo{background:var(--painel2);color:var(--texto);box-shadow:inset 3px 0 0 var(--verde)}
+  nav .rodape{margin-top:auto;color:var(--fraco);font-size:11px;padding:8px}
+  main{overflow:auto;padding:24px 28px}
+  h1{font-size:22px;margin:0 0 4px}.sub{color:var(--fraco);margin:0 0 20px;font-size:13px}
+  .grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .cartao{background:var(--painel);border:1px solid var(--borda);border-radius:12px;padding:16px}
+  .cartao h3{margin:0 0 10px;font-size:13px;color:var(--fraco);font-weight:600;text-transform:uppercase;letter-spacing:.5px}
+  .valor{font-size:15px;word-break:break-all}
+  .chave{font-family:Consolas,monospace;font-size:16px;color:var(--verde);letter-spacing:1px}
+  .btn{cursor:pointer;border:0;border-radius:8px;padding:10px 16px;font-size:14px;font-weight:600;
+       background:var(--verde);color:#06140c}
+  .btn:hover{filter:brightness(1.1)}.btn:disabled{opacity:.4;cursor:default}
+  .btn.sec{background:var(--painel2);color:var(--texto);border:1px solid var(--borda)}
+  .linha{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:10px 0}
+  input{background:var(--bg);color:var(--texto);border:1px solid var(--borda);border-radius:8px;padding:9px 12px;
+        font-family:Consolas,monospace;font-size:14px;min-width:340px}
+  .pagina{display:none}.pagina.ativa{display:block}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  td{padding:6px 8px;border-bottom:1px solid var(--borda);vertical-align:top}td:first-child{color:var(--fraco);width:150px}
+  .tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700}
+  .tag.ok{background:#173d29;color:var(--verde)}.tag.aviso{background:#3d3317;color:var(--amarelo)}
+  .tag.erro{background:#3d1a1a;color:var(--vermelho)}
+  .passos{color:var(--fraco);font-size:13px;line-height:1.7;margin:0 0 12px;padding-left:18px}
+  .barra{height:8px;background:var(--painel2);border-radius:99px;overflow:hidden;margin:12px 0 4px}
+  .barra div{height:100%;width:0;background:linear-gradient(90deg,var(--verdeEsc),var(--verde));transition:width .2s}
+  #log{grid-column:2;background:#0b0d11;border-top:1px solid var(--borda);font-family:Consolas,monospace;
+       font-size:12.5px;padding:10px 16px;overflow:auto}
+  #log div{padding:1px 0}#log .ok{color:var(--verde)}#log .aviso{color:var(--amarelo)}#log .erro{color:var(--vermelho)}
+  #log .info{color:var(--fraco)}
+  .resultado{margin-top:14px;display:grid;gap:12px}
+</style>
+</head>
+<body>
+<nav>
+  <div class="marca"><div class="logo">RF</div><div><b>RetroFlash 360</b><small>Retrogames Patos de Minas</small></div></div>
+  <button data-p="inicio" class="ativo">🏠 Início</button>
+  <button data-p="leitor">🔌 Leitor (X360USB PRO)</button>
+  <button data-p="analisar">🔍 Analisar firmware</button>
+  <button data-p="kv">🔑 Chave do console</button>
+  <button data-p="casar">🔗 Casar leitor</button>
+  <div class="rodape" id="versao">v—</div>
+</nav>
+
+<main>
+  <section class="pagina ativa" id="inicio">
+    <h1>Bancada de leitores Xbox 360</h1>
+    <p class="sub">Windows 11 · driver WinUSB · sem PortIO e sem Windows XP</p>
+    <div class="grade">
+      <div class="cartao"><h3>Chave carregada</h3><div class="chave" id="chaveAtual">—</div>
+        <div class="sub" id="origemChave" style="margin:6px 0 0"></div></div>
+      <div class="cartao"><h3>Firmwares de referência</h3><div class="valor" id="bibInfo">Nenhuma pasta escolhida</div>
+        <div class="linha"><button class="btn sec" onclick="escolherBib()">Escolher pasta…</button></div></div>
+      <div class="cartao"><h3>Adaptador</h3><div class="valor">X360USB PRO (WinUSB)</div>
+        <div class="linha"><button class="btn sec" onclick="ir('leitor');detectar()">Testar agora</button></div></div>
+    </div>
+  </section>
+
+  <section class="pagina" id="leitor">
+    <h1>Leitor no X360USB PRO</h1>
+    <p class="sub">Ligue o leitor no adaptador com a fonte própria. A leitura (dump) <b>não apaga nem grava nada</b>.</p>
+    <div class="linha">
+      <button class="btn" onclick="detectar()">Detectar leitor</button>
+      <button class="btn sec" id="btnDump" onclick="dump()">Ler flash (Lite-On Phat)</button>
+    </div>
+    <div class="barra"><div id="barra"></div></div><div class="sub" id="barraTxt"></div>
+    <div class="resultado" id="resLeitor"></div>
+  </section>
+
+  <section class="pagina" id="analisar">
+    <h1>Analisar firmware / dump</h1>
+    <p class="sub">Identifica modelo, versão e a chave. Aceita dumps, stocks e o Dummy do JungleFlasher.</p>
+    <button class="btn" onclick="analisar()">Abrir arquivos .bin…</button>
+    <div class="resultado" id="resAnalise"></div>
+  </section>
+
+  <section class="pagina" id="kv">
+    <h1>Chave do console (KeyVault)</h1>
+    <p class="sub">Para quando a placa do leitor morreu: a mesma chave está no KV do console.</p>
+    <div class="linha"><input id="cpu" placeholder="CPU key (só para KV criptografado ou NAND)"></div>
+    <div class="linha"><button class="btn" onclick="chaveKv()">Abrir KV_dec / KV_en / nanddump…</button></div>
+    <hr style="border-color:var(--borda);margin:22px 0">
+    <div class="linha"><input id="chaveManual" placeholder="Ou digite a chave (32 caracteres hexa)">
+      <button class="btn sec" onclick="chaveManual()">Usar esta chave</button></div>
+    <div class="resultado" id="resKv"></div>
+  </section>
+
+  <section class="pagina" id="casar">
+    <h1>Casar leitor de troca</h1>
+    <ol class="passos">
+      <li>Carregue a chave do console (dump do leitor antigo, Dummy, KV ou digitada).</li>
+      <li>Escolha o firmware <b>stock</b> do modelo do leitor de troca.</li>
+      <li>Salve a imagem casada e grave no leitor de troca.</li>
+    </ol>
+    <div class="cartao" style="max-width:520px"><h3>Chave que será gravada</h3><div class="chave" id="chaveCasar">—</div></div>
+    <div class="linha" style="margin-top:14px"><button class="btn" onclick="casar()">Escolher stock e salvar casado…</button></div>
+    <div class="resultado" id="resCasar"></div>
+  </section>
+</main>
+
+<div id="log"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+function ir(p){document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('ativo',b.dataset.p===p));
+  document.querySelectorAll('.pagina').forEach(s=>s.classList.toggle('ativa',s.id===p));}
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>ir(b.dataset.p));
+function log(t,tipo){const d=document.createElement('div');d.className=tipo||'info';
+  d.textContent=new Date().toLocaleTimeString('pt-BR')+'  '+t;$('#log').appendChild(d);$('#log').scrollTop=1e9;}
+function atualizaChave(c,o){$('#chaveAtual').textContent=c||'—';$('#chaveCasar').textContent=c||'—';
+  $('#origemChave').textContent=o?('de '+o):'';}
+function progresso(a,t){$('#barra').style.width=(a*100/t)+'%';$('#barraTxt').textContent=`Página ${a} de ${t}`;}
+const esc = s => String(s??'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+function tagSit(s){const c=s==='ok'?'ok':(s&&s.startsWith('crip')||s==='não encontrada')?'erro':'aviso';
+  return `<span class="tag ${c}">${esc(s||'—')}</span>`;}
+function cartaoFw(f){
+  const linhas=[['Família',f.familia],['Modelo',f.modelo],['Versão',f.versao],
+    ['Chave',`<span class="chave">${esc(f.chave)}</span> ${tagSit(f.situacao)}`],['Local da chave',f.local]];
+  if(f.checksum) linhas.push(['Checksum',`<span class="tag ${f.checksum==='OK'?'ok':'erro'}">${f.checksum}</span>`]);
+  if(f.identico) linhas.push(['Idêntico a',f.identico]);
+  for(const [k,v] of Object.entries(f.identidade||{})) linhas.push([k,v]);
+  if(!f.gravavel) linhas.push(['Uso','<span class="tag aviso">só como origem</span>']);
+  for(const a of f.avisos||[]) linhas.push(['Aviso',`<span style="color:var(--amarelo)">${esc(a)}</span>`]);
+  return `<div class="cartao"><h3>${esc(f.nome)}</h3><table>${linhas.map(([k,v])=>
+    `<tr><td>${esc(k)}</td><td>${(k==='Chave'||k==='Checksum'||k==='Uso'||k==='Aviso')?v:esc(v)}</td></tr>`).join('')}</table></div>`;}
+async function chamar(nome,...a){const r=await window.pywebview.api[nome](...a);
+  if(!r.ok&&r.erro) log(r.erro,'erro'); return r;}
+async function carregaEstado(){const e=await window.pywebview.api.estado();$('#versao').textContent='v'+e.versao;
+  $('#bibInfo').textContent=e.biblioteca?`${e.arquivos} firmwares em ${e.biblioteca}`:'Nenhuma pasta escolhida';
+  atualizaChave(e.chave,e.origem);}
+async function escolherBib(){const r=await chamar('escolher_biblioteca');if(r.ok&&!r.cancelado)carregaEstado();}
+async function analisar(){const r=await chamar('analisar');if(r.ok&&r.itens)$('#resAnalise').innerHTML=r.itens.map(cartaoFw).join('');}
+async function chaveKv(){const r=await chamar('chave_kv',$('#cpu').value);
+  if(r.ok&&r.chave)$('#resKv').innerHTML=`<div class="cartao"><h3>Console ${esc(r.serial)}</h3><div class="chave">${esc(r.chave)}</div></div>`;}
+async function chaveManual(){const r=await chamar('definir_chave',$('#chaveManual').value);if(r.ok)log('Chave digitada carregada.','ok');}
+async function casar(){const r=await chamar('casar');if(r.ok&&r.fw)$('#resCasar').innerHTML=cartaoFw(r.fw);}
+async function detectar(){log('Procurando leitor no X360USB PRO...');const r=await chamar('detectar');
+  if(r.ok)$('#resLeitor').innerHTML=`<div class="cartao"><h3>Leitor detectado</h3><table>
+   <tr><td>Família</td><td>${esc(r.familia)}</td></tr><tr><td>Modelo</td><td>${esc(r.modelo)}</td></tr>
+   <tr><td>Firmware</td><td>${esc(r.firmware)}</td></tr><tr><td>Serial</td><td>${esc(r.serial)}</td></tr>
+   <tr><td>INQUIRY</td><td>${esc(r.inquiry)}</td></tr></table></div>`;}
+async function dump(){$('#btnDump').disabled=true;progresso(0,1);log('Entrando no modo vendor (só leitura)...');
+  try{const r=await chamar('dump',2);if(r.ok&&r.fw)$('#resLeitor').innerHTML=cartaoFw(r.fw);}
+  finally{$('#btnDump').disabled=false;}}
+window.addEventListener('pywebviewready',()=>{carregaEstado();log('RetroFlash 360 pronto.','ok');});
+</script>
+</body>
+</html>

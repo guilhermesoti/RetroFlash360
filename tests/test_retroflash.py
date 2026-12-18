@@ -1,0 +1,207 @@
+"""Testes com os arquivos reais da pasta do JungleFlasher.
+
+Aponte a pasta com a variável RETROFLASH_JF (padrão: ../JungleFlasher ao lado do projeto).
+Testes que precisam de um arquivo que não existe são pulados.
+"""
+
+import os
+from pathlib import Path
+
+import pytest
+
+from retroflash360.ata import ErroATA, detecta
+from retroflash360.biblioteca import Biblioteca
+from retroflash360.casar import ErroCasar, casa_chave
+from retroflash360.firmware import analisa
+from retroflash360.keyvault import ErroKV, criptografa_kv, extrai_dvd_key, kv_da_nand
+from retroflash360.transporte.simulado import CanalSimulado, LeitorSimulado
+from retroflash360.transporte.x360usb import X360USBPro
+
+JF = Path(os.environ.get("RETROFLASH_JF", Path(__file__).resolve().parents[2] / "JungleFlasher"))
+STOCK = JF / "Stock firmware"
+EXTRATO = next(JF.glob("Extracts-*"), JF / "Extracts")
+CHAVE_TESTE = bytes.fromhex("0123456789ABCDEFFEDCBA9876543210")
+
+
+def arq(*partes) -> bytes:
+    p = JF.joinpath(*partes)
+    if not p.exists():
+        pytest.skip(f"arquivo de teste não encontrado: {p}")
+    return p.read_bytes()
+
+
+@pytest.fixture(scope="module")
+def bib():
+    if not STOCK.exists():
+        pytest.skip("pasta Stock firmware não encontrada")
+    return Biblioteca.da_pasta(STOCK)
+
+
+# --- KeyVault -----------------------------------------------------------------
+
+def test_kv_dec_da_a_mesma_chave_do_key_bin():
+    kv = arq(EXTRATO.name, "KV_dec.bin")
+    res = extrai_dvd_key(kv)
+    assert res.dvd_key == arq(EXTRATO.name, "key.bin")
+    assert res.serial_console == EXTRATO.name.split("-")[1]
+    assert res.confiavel
+
+
+def test_kv_criptografado_ida_e_volta_e_cpu_key_errada():
+    kv_dec = arq(EXTRATO.name, "KV_dec.bin")
+    cpu = bytes(range(16))
+    kv_en = criptografa_kv(kv_dec, cpu)
+    assert kv_en[:16] == kv_dec[:16] and kv_en != kv_dec
+    assert extrai_dvd_key(kv_en, cpu).dvd_key == kv_dec[0x100:0x110]
+    with pytest.raises(ErroKV):
+        extrai_dvd_key(kv_en, bytes(16))
+    with pytest.raises(ErroKV):
+        extrai_dvd_key(kv_en)          # sem CPU key
+
+
+def test_kv_dentro_de_uma_nand_com_ecc():
+    kv_dec = arq(EXTRATO.name, "KV_dec.bin")
+    cpu = bytes(range(16, 32))
+    limpo = bytearray(b"\xff" * 0x20000)
+    limpo[0x4000:0x8000] = criptografa_kv(kv_dec, cpu)
+    nand = b"".join(bytes(limpo[i:i + 0x200]) + b"\xee" * 0x10 for i in range(0, len(limpo), 0x200))
+    assert len(nand) % 0x4200 == 0
+    assert kv_da_nand(nand) == bytes(limpo[0x4000:0x8000])
+    assert extrai_dvd_key(nand, cpu).dvd_key == kv_dec[0x100:0x110]
+
+
+# --- Análise de firmware ---------------------------------------------------------
+
+def test_dummy_do_slimkey_bate_com_key_bin():
+    fw = analisa(arq("drive", "Dummy.bin"))
+    assert fw.chave == arq("drive", "Key.bin")
+    assert fw.chave_situacao == "ok" and not fw.pode_gravar
+    assert "DG-16D4S" in fw.modelo
+
+
+@pytest.mark.parametrize("caminho, familia, modelo", [
+    (("Samsung", "Samsung_Post_13141", "SAM_OFW.bin"), "Samsung", "MS28"),
+    (("BenQ", "BenQ_Pre_13141", "orig-64930C-A030.bin"), "BenQ", "64930C"),
+    (("BenQ", "BenQ_Post_13141", "orig-04421C-A020.bin"), "BenQ", "0442"),
+    (("Hitachi (Phat)", "orig47.bin"), "Hitachi", "0047"),
+    (("Hitachi (Phat)", "orig79-4e10.bin"), "Hitachi", "0079 (4E10)"),
+    (("LiteOn (Phat)", "LiteOn_Pre_13141", "orig-83850C.bin"), "DG-16D2S", "83850C"),
+    (("LiteOn (Slim)", "0225", "Orig-0225.bin"), "DG-16D4S", "0225"),
+    (("LiteOn (Slim)", "9504", "Orig-9504.bin"), "DG-16D4S", "9504"),
+])
+def test_identifica_cada_familia(bib, caminho, familia, modelo):
+    fw = analisa(arq("Stock firmware", *caminho), bib)
+    assert familia in fw.familia and modelo in fw.modelo, fw.resumo()
+    assert fw.offset_chave is not None
+
+
+def test_hitachi_tabela_de_revisao_bate_com_o_nome_do_arquivo(bib):
+    for p in sorted((STOCK / "Hitachi (Phat)").glob("orig*.bin")):
+        fw = analisa(p.read_bytes(), bib)
+        numero = p.stem[4:6]
+        assert f"00{numero}" in fw.modelo, (p.name, fw.modelo)
+        if "-" in p.stem:
+            assert fw.offset_chave == int(p.stem.split("-")[1], 16)
+
+
+def test_liteon_cfw_da_pasta_e_um_0272_stock_com_chave(bib):
+    fw = analisa(arq("LITEON_CFW.bin"), bib)
+    assert "0272" in fw.modelo and fw.versao.startswith("Stock")
+    assert fw.chave_situacao == "ok"
+
+
+# --- Casar chave ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("caminho", [
+    ("Samsung", "Samsung_Post_13141", "SAM_OFW.bin"),
+    ("BenQ", "BenQ_Pre_13141", "orig-64930C-A030.bin"),
+    ("Hitachi (Phat)", "orig47.bin"),
+    ("Hitachi (Phat)", "orig79-4d20.bin"),
+    ("LiteOn (Phat)", "LiteOn_Pre_13141", "orig-83850C.bin"),
+])
+def test_casar_grava_e_confere_a_chave(bib, caminho):
+    stock = arq("Stock firmware", *caminho)
+    nova, fw = casa_chave(stock, CHAVE_TESTE, bib)
+    assert fw.chave == CHAVE_TESTE and len(nova) == len(stock)
+    mudou = sum(a != b for a, b in zip(stock, nova))
+    assert mudou <= 20, f"mexeu em {mudou} bytes"   # chave + checksum do Hitachi
+    if fw.familia.startswith("Hitachi"):
+        assert fw.checksum_ok is True
+    if "Lite-On" in fw.familia:
+        assert fw.versao.startswith("Stock")
+
+
+def test_casar_com_chave_do_kv_num_hitachi(bib):
+    chave = extrai_dvd_key(arq(EXTRATO.name, "KV_dec.bin")).dvd_key
+    _, fw = casa_chave(arq("Stock firmware", "Hitachi (Phat)", "orig59.bin"), chave, bib)
+    assert fw.chave == arq(EXTRATO.name, "key.bin")
+
+
+def test_casar_recusa_slim_dummy_e_chave_zerada(bib):
+    with pytest.raises(ErroCasar):
+        casa_chave(arq("Stock firmware", "LiteOn (Slim)", "0272", "Orig-0272.bin"), CHAVE_TESTE, bib)
+    with pytest.raises(ErroCasar):
+        casa_chave(arq("drive", "Dummy.bin"), CHAVE_TESTE, bib)
+    with pytest.raises(ErroCasar):
+        casa_chave(arq("Stock firmware", "Samsung", "Samsung_Pre_13141", "orig-ms28.bin"), bytes(16), bib)
+
+
+# --- Leitor pelo protocolo do X360USB PRO (simulado) ------------------------------------
+
+def test_detecta_leitor_simulado_com_os_dados_reais():
+    leitor = LeitorSimulado(arq("drive", "Identify.bin"), arq("drive", "Inquiry.bin"))
+    canal = CanalSimulado(leitor)
+    info = detecta(X360USBPro(canal))
+    assert info.modelo.startswith("PLDS") and "DG-16D4S" in info.modelo
+    assert info.serial == "D714CG10380300BBH"
+    assert info.revisao == "0225" and "Slim" in info.familia
+    assert info.inquiry == arq("drive", "Inquiry.bin")
+    assert canal.pacotes > 20
+
+
+def test_detecta_sem_leitor_da_erro_claro():
+    with pytest.raises(ErroATA, match="Nenhum leitor"):
+        detecta(X360USBPro(CanalSimulado(None)))
+
+
+# --- Modo vendor MTK (Lite-On Phat), só leitura -------------------------------------------
+
+def _porta_mtk(flash, **kw):
+    from retroflash360.transporte.simulado import LeitorMTKSimulado
+    leitor = LeitorMTKSimulado(flash, **kw)
+    return X360USBPro(CanalSimulado(leitor)), leitor
+
+
+def test_dump_lite_on_phat_simulado_devolve_a_flash_inteira(bib):
+    from retroflash360.mtk import dump_seguro
+    flash = arq("Stock firmware", "LiteOn (Phat)", "LiteOn_Pre_13141", "orig-83850C.bin")
+    porta, leitor = _porta_mtk(flash, intro_ok_depois=3)
+    avisos, passos = [], []
+    img, info = dump_seguro(porta, lambda a, t: passos.append(a), avisos.append)
+    assert img == flash
+    assert info.nome.startswith("Winbond") and info.status_spi == 0
+    assert passos[-1] == 1024 and any("Desligue e ligue" in a for a in avisos)
+    assert not leitor.vendor                       # saiu do modo vendor (outro)
+    assert "83850C" in analisa(img, bib).modelo     # o dump é reconhecido
+
+
+def test_dump_repete_pagina_com_erro_e_cancela_chip_desconhecido():
+    from retroflash360.mtk import ErroVendor, dump_seguro
+    flash = bytes(range(256)) * 1024
+    porta, leitor = _porta_mtk(flash)
+    leitor.erros_pagina = 5
+    img, _ = dump_seguro(porta, leituras=1)
+    assert img == flash
+    porta, leitor = _porta_mtk(flash, id_flash=(0x12, 0x34))
+    with pytest.raises(ErroVendor, match="desconhecido"):
+        dump_seguro(porta)
+    assert not leitor.vendor
+
+
+def test_status_spi_travado():
+    from retroflash360.mtk import MTK
+    porta, _ = _porta_mtk(bytes(0x40000), status_spi=0x8C)
+    m = MTK(porta)
+    assert m.intro() == 0x72
+    info = m.id_flash()
+    assert info.status_spi == 0x8C and "TRAVADA" in info.resumo()

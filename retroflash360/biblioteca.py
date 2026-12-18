@@ -1,0 +1,93 @@
+"""Biblioteca de firmwares de referência (os "stock" que você já tem).
+
+O programa não traz nenhum firmware embutido. Ele lê a SUA pasta (por exemplo,
+"JungleFlasher/Stock firmware") e monta duas coisas com ela:
+
+1. Assinaturas dos Lite-On: as imagens Lite-On são embaralhadas, então o modelo
+   é reconhecido pelos 256 bytes de código em 0x14000 e 0x14100, que são iguais em
+   todo leitor da mesma versão (o JungleFlasher faz igual, com tabelas fixas).
+2. MD5 de cada arquivo, para dizer quando uma imagem é idêntica a um stock.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from .util import TAMANHO_FIRMWARE, procura_inquiry
+
+# Nome do arquivo stock -> (família, modelo)
+_NOMES_LITEON = [
+    (r"74850C", "Lite-On DG-16D2S (Phat)", "DG-16D2S 74850C"),
+    (r"83850C", "Lite-On DG-16D2S (Phat)", "DG-16D2S 83850C"),
+    (r"93450C", "Lite-On DG-16D2S (Phat)", "DG-16D2S 93450C"),
+    (r"02510C", "Lite-On DG-16D2S (Phat)", "DG-16D2S 02510C"),
+    (r"9504", "Lite-On DG-16D4S (Slim)", "DG-16D4S 9504"),
+    (r"0225", "Lite-On DG-16D4S (Slim)", "DG-16D4S 0225"),
+    (r"0272", "Lite-On DG-16D4S (Slim)", "DG-16D4S 0272"),
+    (r"0401", "Lite-On DG-16D4S (Slim)", "DG-16D4S 0401"),
+    (r"1071", "Lite-On DG-16D4S (Slim)", "DG-16D4S 1071"),
+    (r"1175", "Lite-On DG-16D5S (Slim)", "DG-16D5S 1175"),
+    (r"1532", "Lite-On DG-16D5S (Slim)", "DG-16D5S 1532"),
+]
+
+
+@dataclass(frozen=True)
+class Referencia:
+    arquivo: str
+    familia: str
+    modelo: str
+
+
+def _md5(b: bytes) -> str:
+    return hashlib.md5(b).hexdigest()
+
+
+class Biblioteca:
+    def __init__(self) -> None:
+        self._assinaturas: dict[tuple[int, str], Referencia] = {}
+        self._md5: dict[str, str] = {}
+        self._imagens: dict[str, bytes] = {}
+        self.arquivos = 0
+
+    @classmethod
+    def da_pasta(cls, pasta: str | Path) -> "Biblioteca":
+        bib = cls()
+        for p in sorted(Path(pasta).rglob("*")):
+            if p.is_file() and p.suffix.lower() == ".bin" and p.stat().st_size == TAMANHO_FIRMWARE:
+                bib.adiciona(p.read_bytes(), str(p.relative_to(pasta)))
+        return bib
+
+    def adiciona(self, img: bytes, nome: str) -> None:
+        self.arquivos += 1
+        self._md5.setdefault(_md5(img), nome)
+        if procura_inquiry(img, 0x2000, 0x3000) >= 0:
+            return  # imagem em texto puro: não precisa de assinatura
+        base = Path(nome).stem
+        for padrao, familia, modelo in _NOMES_LITEON:
+            if re.search(padrao, base, re.I) and "LT" not in base.upper().replace("LITEON", ""):
+                ref = Referencia(nome, familia, modelo)
+                self._imagens[nome] = img
+                for off in (0x14000, 0x14100):
+                    self._assinaturas.setdefault((off, _md5(img[off:off + 0x100])), ref)
+                return
+
+    def liteon_por_assinatura(self, img: bytes) -> Referencia | None:
+        # 0x14000 identifica os slims; 0x14100 os phats. Só aceita se as duas baterem.
+        a = self._assinaturas.get((0x14000, _md5(img[0x14000:0x14100])))
+        b = self._assinaturas.get((0x14100, _md5(img[0x14100:0x14200])))
+        if a is not None and a == b:
+            return a
+        return None
+
+    def diferencas_fora_da_chave(self, img: bytes, ref: Referencia, setor: int) -> int:
+        """Quantos bytes diferem do stock de referência, ignorando os 16 bytes da chave."""
+        from .firmware import LITEON_POSICOES_CHAVE
+        base = self._imagens[ref.arquivo]
+        ignorar = {setor + p for p in LITEON_POSICOES_CHAVE}
+        return sum(1 for i, (a, b) in enumerate(zip(img, base)) if a != b and i not in ignorar)
+
+    def identico(self, img: bytes) -> str | None:
+        return self._md5.get(_md5(img))
