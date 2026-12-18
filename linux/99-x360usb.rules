@@ -1,3 +1,5 @@
 # X360USB PRO / PRO 2 e Bad Ass (Xecuter): libera para o grupo plugdev (o usuário normal do Ubuntu já está nele)
 SUBSYSTEM=="usb", ATTR{idVendor}=="11d4", ATTR{idProduct}=="8333", MODE="0660", GROUP="plugdev", TAG+="uaccess"
 SUBSYSTEM=="usb", ATTR{idVendor}=="11d4", ATTR{idProduct}=="8337", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+# CK3i (liga/desliga o leitor e a bandeja)
+SUBSYSTEM=="usb", ATTR{idVendor}=="11d4", ATTR{idProduct}=="8339", MODE="0660", GROUP="plugdev", TAG+="uaccess"
