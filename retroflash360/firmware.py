@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from . import slim
+from .slim import SETOR_CHAVE_D4S
 from .util import TAMANHO_FIRMWARE, hexa, le32, procura_identify, procura_inquiry, texto, troca_pares
 
 # ---------------------------------------------------------------------------
@@ -235,8 +237,33 @@ def grava_chave_espalhada(img: bytearray, setor: int, chave: bytes) -> None:
         img[setor + p] = b
 
 
+def _analisa_d4s_sem_biblioteca(img: bytes, fw: Firmware, rev: str) -> None:
+    fw.familia, fw.modelo = "Lite-On DG-16D4S (Slim)", f"DG-16D4S {rev}"
+    fw.versao = "Stock (assinatura do JungleFlasher)"
+    fw.offset_chave, fw.chave_espalhada = SETOR_CHAVE_D4S, True
+    _chave_d4s(img, fw, rev)
+
+
+def _chave_d4s(img: bytes, fw: Firmware, rev: str) -> None:
+    """Chave de um D4S: espalhada (9504/0272) ou criptografada pelo serial (0225/0401/1071)."""
+    setor = img[SETOR_CHAVE_D4S:SETOR_CHAVE_D4S + 0x1000]
+    fw.offset_serial, fw.tamanho_serial = 0x1FF00, 224
+    if setor == b"\xff" * 0x1000:
+        fw.chave, fw.chave_situacao = b"\xff" * 16, "zerada"
+        fw.avisos.append("Setor de chave (0x2A000) apagado.")
+        return
+    fw.chave = slim.chave_do_setor(rev, setor, img[0x1FF01:0x1FF11])
+    if rev in slim.REVISOES_CRIPTOGRAFADAS:
+        fw.avisos.append(f"Chave do {rev} descriptografada do setor 0x2A000 com o serial do drive "
+                         f"({texto(img[0x1FF00:0x1FF14])}).")
+
+
 def _analisa_liteon(img: bytes, fw: Firmware, biblioteca) -> None:
     ref = biblioteca.liteon_por_assinatura(img) if biblioteca else None
+    rev_d4s = slim.revisao_d4s(img)
+    if ref is None and rev_d4s:
+        _analisa_d4s_sem_biblioteca(img, fw, rev_d4s)
+        return
     if ref is None:
         fw.familia = "Lite-On (imagem embaralhada)"
         fw.modelo = "não identificado"
@@ -268,9 +295,7 @@ def _analisa_liteon(img: bytes, fw: Firmware, biblioteca) -> None:
         fw.chave_situacao = "criptografada"
         fw.avisos.append("LTU v1: a chave fica codificada em 0x1EFF0 (decodificação ainda não implementada).")
     if "D4S" in fw.modelo and versao in LITEON_SETOR_CRIPTOGRAFADO:
-        fw.chave_situacao = "criptografada"
-        fw.avisos.append(f"No {fw.modelo} o setor de chave tem uma segunda criptografia (etapa 2 do "
-                         "projeto). Por enquanto use o Dummy do DVDKey/SlimKey ou a chave do KV.")
+        _chave_d4s(img, fw, versao)
 
 
 # ---------------------------------------------------------------------------
@@ -286,6 +311,15 @@ def _analisa_dummy(img: bytes, fw: Firmware, pos: int) -> None:
     fw.offset_serial, fw.tamanho_serial = 0x1FF00, 224
     fw.pode_gravar = False
     fw.identify_em_texto = True
+    if "DG-16D4S" in fw.modelo:
+        setor = img[SETOR_CHAVE_D4S:SETOR_CHAVE_D4S + 0x1000]
+        rev = slim.revisao_que_confere(setor, img[0x1FF01:0x1FF11], fw.chave)
+        if rev:
+            fw.avisos.append(f"SlimKey conferido: o setor de chave ({rev}) devolve esta chave. "
+                             "Serve de Source para um D4S stock da mesma revisão (placa desbloqueada).")
+        elif setor.count(0) < 0x1000:
+            fw.chave_situacao = "não confere"
+            fw.avisos.append("O setor de chave deste Dummy NÃO devolve a chave em 0xA030.")
 
 
 # ---------------------------------------------------------------------------

@@ -173,6 +173,11 @@ class Api:
     def _proximo_passo(self) -> str:
         if self.source.chave is None:
             return "Leia o leitor original (MTK Flash 32 → Read) ou carregue a chave (DVDKey 32 / Source)."
+        fs = self.source.fw
+        if (fs is not None and fs.familia.startswith("Dummy") and "DG-16D4S" in fs.modelo
+                and not self.target.spoofado):
+            return ("SlimKey pronto. Destrave a placa (PCB desbloqueada), carregue como Target o firmware "
+                    "D4S stock da MESMA revisão, clique em 'Spoof' e depois MTK Flash 32 → Write.")
         if self.source.fw is not None and "LTU" in self.source.fw.familia and not self.target.spoofado:
             return ("LTU2: backup feito. Para casar com um console use 'Key C/R (LTU2)' e escolha a pasta "
                     "Extracts-<serial> do J-Runner (key.bin + C-R.bin); para regravar o mesmo use 'Restaurar backup'.")
@@ -282,7 +287,15 @@ class Api:
                 raise ValueError("O Source não tem chave válida.")
             if self.target.img is None:
                 raise ValueError("Carregue o Target.")
-            nova, _ = casa_chave(self.target.img, chave, self.bib)
+            from . import slim
+            src = self.source
+            if (src.img is not None and src.fw is not None and src.fw.familia.startswith("Dummy")
+                    and "DG-16D4S" in src.fw.modelo and slim.revisao_d4s(self.target.img)):
+                nova, notas = slim.casa_slim(self.target.img, src.img)
+                for n in notas:
+                    self._log(n, "info")
+            else:
+                nova, _ = casa_chave(self.target.img, chave, self.bib)
             nome = self.target.nome
             self.target.carrega(nome, nova, self.bib)
             self.target.spoofado = True
@@ -409,6 +422,54 @@ class Api:
             return {}
         return self._seguro(f)
 
+    # -- SlimKey (Lite-On Slim stock) ---------------------------------------
+    def slimkey(self) -> dict:
+        """Lê a chave de um DG-16D4S/D5S STOCK (não grava nada no drive) e gera o Dummy.bin."""
+        def f():
+            from .slim import extrai_slimkey
+            self._log("SlimKey: lendo INQUIRY/IDENTIFY, Unlock, intro vendor e chave...", "info")
+            with self._operacao() as porta:
+                r = extrai_slimkey(porta, ck3i=self._ck3i(), aviso=lambda m: self._log(m, "info"),
+                                   progresso=lambda a, t: self._js("progresso", a, t))
+            barras = re.sub(r"[^\w-]+", "", r.inquiry[96:116].decode("latin-1").strip()) or "sem-serial"
+            modelo = re.sub(r"[^\w.-]+", "_", " ".join(r.modelo.split()[1:]))
+            self.pasta_job = self._pasta_trabalho() / f"{dt.datetime.now():%Y-%m-%d_%H%M}_SlimKey_{modelo}_{barras}"
+            self.pasta_job.mkdir(parents=True, exist_ok=True)
+            for nome, dados in r.arquivos().items():
+                (self.pasta_job / nome).write_bytes(dados)
+            for a in r.avisos:
+                self._log(a, "aviso")
+            self.source.carrega("Dummy.bin", r.dummy, self.bib)
+            self._log(f"SlimKey OK: {r.modelo} — chave {hexa(r.chave)} (setor {r.revisao}, grupo {r.grupo or '?'}). "
+                      f"Arquivos em {self.pasta_job}", "ok")
+            if self.bib is not None and self.target.img is None:
+                try:
+                    self._carrega_target_auto()
+                except ValueError as e:
+                    self._log(str(e), "aviso")
+            return {}
+        return self._seguro(f)
+
+    def conferir_chave(self) -> dict:
+        """Pergunta ao drive conectado se a chave do Source é a dele (só leitura, como o JF)."""
+        def f():
+            from .ata import detecta
+            from .slim import SlimKey
+            chave = self.source.chave
+            if chave is None:
+                raise ValueError("Carregue no Source a chave que quer conferir.")
+            with self._operacao() as porta:
+                porta.assume_leitor()
+                info = detecta(porta)
+                d5s = "DG-16D5S" in info.produto
+                ok = SlimKey(porta).confere_chave(chave, d5s)
+            if ok:
+                self._log(f"O drive ({info.produto} {info.revisao}) CONFIRMOU a chave {hexa(chave)}.", "ok")
+            else:
+                self._log(f"O drive ({info.produto} {info.revisao}) NÃO aceitou a chave {hexa(chave)}.", "erro")
+            return {"confere": ok}
+        return self._seguro(f)
+
     # -- MTK Flash 32 -------------------------------------------------------
     def drive_properties(self) -> dict:
         def f():
@@ -474,6 +535,9 @@ class Api:
             if (self.source.chave and self.target.fw.chave != self.source.chave
                     and not self.target.nome.startswith("keycr_")):
                 raise ValueError("A chave do Target é diferente da do Source: faça o Spoof antes de gravar.")
+            from . import slim
+            if slim.revisao_d4s(self.target.img):
+                return self._grava_d4s()
             if not liteon_erase and (self.pasta_job is None
                                      or not (self.pasta_job / "dump_original.bin").exists()):
                 raise ValueError("Faça o Read (backup) deste drive antes do Write. Assim, se algo der "
@@ -489,6 +553,23 @@ class Api:
             self._log("GRAVADO E CONFERIDO. Pode desligar o leitor e montar no console.", "ok")
             return {}
         return self._seguro(f)
+
+    def _grava_d4s(self) -> dict:
+        from .slim_flash import grava_d4s
+        if not self.target.spoofado:
+            raise ValueError("DG-16D4S: faça o Spoof com o Dummy.bin do SlimKey do drive original antes do Write.")
+        if self.pasta_job is None:
+            self.pasta_job = self._nova_pasta_job(self.target.fw, self.target.img)
+        (self.pasta_job / "gravado.bin").write_bytes(self.target.img)
+        self._log(f"Write D4S iniciado: {self.target.nome} (chave {self.target.fw.chave_hex}).", "info")
+        with self._operacao() as porta:
+            notas = grava_d4s(porta, self.target.img, ck3i=self._ck3i(),
+                              aviso=lambda m: self._log(m, "info"),
+                              progresso=lambda a, t: self._js("progresso", a, t))
+        for n in notas:
+            self._log(n, "ok")
+        self._log("GRAVADO E CONFERIDO. Pode desligar o leitor e montar no console.", "ok")
+        return {}
 
     def abrir_pasta_job(self) -> dict:
         import os

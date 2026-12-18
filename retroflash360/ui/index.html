@@ -124,7 +124,21 @@
       <div class="campo"><label>DVD key</label><input id="manual" class="caixa" style="width:340px" placeholder="32 caracteres hexa"></div>
       <button class="bt" onclick="api('chave_manual', document.getElementById('manual').value)">Usar no Source</button>
     </fieldset>
-    <div class="dica">Leitura da chave direto do Lite-On stock (DVDKey/SlimKey) ainda vai entrar. Por enquanto: Read na aba MTK ou o Dummy.bin do JungleFlasher (Abrir Source).</div>
+    <fieldset><legend>SlimKey — Lite-On Slim stock (DG-16D4S 9504/0272/0225/0401/1071 e DG-16D5S)</legend>
+      <div class="dica">Lê a chave do drive <b>sem gravar nada nele</b>: Unlock, intro vendor, chave confirmada pelo
+        próprio drive, setor de chave e serial pelo canal seguro. Salva Key.bin, Inquiry.bin, Identify.bin,
+        Serial.bin e <b>Dummy.bin</b> numa pasta do serviço e coloca o Dummy no <b>Source</b>.
+        Ligue o drive no X360USB PRO (com o CK3i a intro é automática).</div>
+      <button class="bt forte" onclick="op('slimkey')">SlimKey</button>
+    </fieldset>
+    <fieldset><legend>Conferir chave no drive</legend>
+      <div class="dica">Pergunta ao drive ligado no X360USB PRO se a chave do <b>Source</b> é a dele (desafio
+        MODE SELECT/SENSE, sem ler nem gravar a flash). Bom para confirmar um drive recém-gravado.</div>
+      <button class="bt" onclick="op('conferir_chave')">Conferir chave do Source</button>
+    </fieldset>
+    <div class="dica"><b>Depois do SlimKey:</b> destrave a placa de troca (PCB desbloqueada), abra como Target o
+      firmware D4S stock da mesma revisão, Spoof, e MTK Flash 32 → Write. O Write do D4S apaga, grava, confere
+      lendo tudo de volta e confirma a chave no drive. Placa travada (SPI 0x8C) é recusada sem tocar na flash.</div>
   </section>
 
   <!-- ===================== Opções ===================== -->

@@ -6,7 +6,8 @@ de troca. Pega-se o firmware STOCK do modelo do leitor de troca, grava-se a chav
 nele e grava-se a imagem no leitor de troca. O console aceita o leitor.
 
 Etapa 1 (este arquivo): Samsung, BenQ, Hitachi e Lite-On Phat.
-Lite-On Slim precisa refazer a criptografia do setor de chave: fica para a etapa 2.
+Lite-On Slim DG-16D4S: a chave mora num setor criptografado pelo serial do drive,
+então o Spoof copia setor + serial do Dummy do SlimKey (slim.casa_slim).
 """
 
 from __future__ import annotations
@@ -41,8 +42,9 @@ def casa_chave(destino: bytes, chave: bytes, biblioteca=None,
         raise ErroCasar("LTU/LTU2: casar com outro console exige o Key C/R (ainda não implementado). "
                         "Para regravar o próprio drive use 'Restaurar backup'.")
     if "Slim" in fw.familia:
-        raise ErroCasar("Lite-On Slim: gravar chave exige refazer a criptografia do setor de chave "
-                        "(etapa 2 do projeto).")
+        raise ErroCasar("Lite-On Slim: a chave fica num setor criptografado pelo serial do drive. "
+                        "Use como Source o Dummy.bin do SlimKey do drive original (DVDKey 32 → SlimKey); "
+                        "o Spoof copia o setor de chave e o serial para o Target D4S stock.")
 
     img = bytearray(destino)
     if fw.chave_espalhada:

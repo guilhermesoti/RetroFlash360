@@ -4,6 +4,25 @@ Baixe o **RetroFlash360.exe** abaixo e rode. Não precisa instalar nada (Windows
 Na primeira vez, se aparecer "O Windows protegeu o computador": *Mais informações → Executar assim mesmo*.
 Driver do X360USB PRO / PRO 2: Zadig → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** (uma vez só).
 
+### Novo na 0.6.0: SlimKey e Write de Lite-On Slim (DG-16D4S)
+- DVDKey 32 → **SlimKey**: lê a chave de um Lite-On Slim **stock** (DG-16D4S 9504/0272/0225/0401/1071 e
+  DG-16D5S) **sem gravar nada no drive**. Faz o Unlock, a intro vendor, lê a chave, pede ao próprio drive que a
+  confirme e lê o setor de chave e o serial pelo canal seguro. Salva Key.bin, Inquiry.bin, Identify.bin,
+  Serial.bin e Dummy.bin na pasta do serviço; o Dummy vai para o Source. Com o CK3i, a intro é automática.
+- Conferido com o Dummy.bin real de um 0225 do JungleFlasher: os arquivos saem byte a byte iguais (só o
+  0x1F000 difere, que no JF é lixo de memória).
+- **Setor de chave criptografado (0225/0401/1071)**: o FirmwareTool agora mostra a chave desses firmwares
+  (descriptografada com o serial do próprio drive). Os D4S stock são reconhecidos mesmo sem biblioteca.
+- **Spoof de Slim**: Source = Dummy do SlimKey, Target = firmware D4S stock da mesma revisão. Copia o setor
+  de chave, o serial e as marcas, e confere que a chave sai do Target.
+- **Write de D4S** (placa desbloqueada), no mesmo procedimento do JF: apaga, grava, confere lendo os 256 KB de
+  volta (dump online), devolve o setor 0x3E000 original e pede ao drive que confirme a chave. Placa ainda
+  travada (SPI 0x8C) é recusada sem tocar na flash.
+- **Conferir chave no drive**: pergunta ao drive ligado se a chave do Source é a dele, sem ler nem gravar a
+  flash. Testado no X360USB PRO2: a LTU2 (DG-16D5S 1532) aceitou a chave do console 064241424343 e recusou
+  uma chave errada.
+- SlimKey e Write de D4S foram testados no simulador e com os arquivos reais do JF; falta testar num Slim de verdade.
+
 ### Novo na 0.5.1: a placa fica igual ao leitor original do console
 - O Key C/R lê no KV do console a identificação do leitor original (Osig, ex.: `PLDS DG-16D5S 1532`) e escolhe
   a base LTU2 do mesmo modelo na pasta `JungleFlasher\firmware`. Só troca a base se o backup da placa não tiver

@@ -92,6 +92,11 @@ class Biblioteca:
         base = Path(nome).stem
         achado = _ltu(nome)
         if achado is None and not _parece_cfw(nome):
+            from .slim import revisao_d4s
+            rev = revisao_d4s(img)
+            if rev:
+                achado = ("Lite-On DG-16D4S (Slim)", f"DG-16D4S {rev}")
+        if achado is None and not _parece_cfw(nome):
             for padrao, familia, modelo in _NOMES_LITEON:
                 if re.search(padrao, base, re.I):
                     achado = (familia, modelo)

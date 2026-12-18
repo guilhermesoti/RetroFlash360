@@ -105,7 +105,7 @@ class CanalSimulado(CanalUSB):
             self._resposta = bytes([c])
         elif c == 0x40:
             self._resposta = lr.le_dados(p[1]) if lr else b"\xff" * p[1]
-        elif c in (0x50, 0x51, 0x52, 0x53, 0x54) and hasattr(lr, "pacote_vendor"):
+        elif c in (0x50, 0x51, 0x52, 0x53, 0x54, 0x70, 0x71, 0x72, 0x73, 0x74, 0x94) and hasattr(lr, "pacote_vendor"):
             self._resposta = lr.pacote_vendor(p)
         elif c == 0x41:
             if lr is not None:
@@ -250,6 +250,210 @@ class LeitorMTKSimulado:
                 r[i * 64 + 6:i * 64 + 6 + tam] = dados[ini:ini + tam]
             return bytes(r)
         return b""
+
+
+class LeitorSlimSimulado(LeitorSimulado):
+    """Lite-On DG-16D4S/D5S stock: Unlock, intro vendor 0xD9/0x89, bloco de chave (0x94),
+    conferência da chave (página 0x3B ou 0x28) e canal seguro (páginas 0x21/0x23)."""
+
+    def __init__(self, identify: bytes, inquiry: bytes, chave: bytes, setor: bytes, serial: bytes,
+                 hashes: list[bytes] | None = None, exige_unlock: bool = True) -> None:
+        super().__init__(identify, inquiry)
+        self.inquiry = inquiry[:116].ljust(116, b" ")
+        self.chave, self.setor = chave, setor
+        self.area3 = bytearray(b"\xff" * 0x1000)
+        serial = serial[:224].ljust(224, b"\xff")
+        self.area3[0x8D6:0x8D6 + 80] = serial[:80]
+        self.area3[0x946:0x946 + 96] = serial[0x80:0xE0]
+        self.hashes = hashes or []
+        self.d5s = b"DG-16D5S" in inquiry[8:36]
+        self.exige_unlock = exige_unlock
+        self.destravado = False
+        self.vendor = False
+        self.respostas: dict[int, bytes] = {}
+        self._saida_n = 0
+        self._saida_cdb = b""
+        self.log: list[str] = []
+        # flash SPI (para o Write de D4S desbloqueado)
+        self.flash: bytearray | None = None
+        self.status_spi = 0x00
+        self.wel = False
+        self.vbuf = bytearray(0x10000)
+        self.dumps_online: list[bytes] = []
+
+    # registradores: intro/outro vendor
+    def escreve_reg(self, reg: int, valor: int) -> None:
+        if reg == 7 and valor in (0x89, 0x8D):
+            ok = (valor == 0x89 and self.regs[3] == 0xD9) or (valor == 0x8D and self.regs[3] == 0x79)
+            if ok and (self.destravado or not self.exige_unlock):
+                self.vendor = True
+                self.regs[7] = 0x72
+            else:
+                self.regs[7] = 0x51
+            self.log.append(f"intro {valor:02X} -> {self.regs[7]:02X}")
+            return
+        if reg == 7 and valor in (0xF0, 0xBE):
+            self.vendor = False
+            self.regs[7] = 0x50
+            return
+        if reg == 7 and valor == 0x08:
+            self.regs[7] = ST_DRDY | 0x10
+            return
+        if reg == 7 and valor in (0x68, 0x91, 0x1B):
+            if not self.vendor:
+                self.regs[7] = ST_DRDY | ST_ERR
+                return
+            end = (self.regs[5] << 8) | self.regs[4]
+            end = end if end >= 0x8800 else 0x8800 + end
+            if valor == 0x68:
+                self.vbuf[end] = self.regs[3]
+            elif valor == 0x91:
+                self.regs[3] = self.vbuf[end]
+            else:
+                self._spi()
+            self.regs[7] = 0x72
+            return
+        super().escreve_reg(reg, valor)
+
+    def _spi(self) -> None:
+        b, op, fl = 0x8800, self.vbuf[0x8800], self.flash
+        if op == 0x90:
+            self.vbuf[b + 4], self.vbuf[b + 5] = 0xEF, 0x11
+        elif op == 0x05:
+            self.vbuf[b + 1] = self.status_spi | (0x02 if self.wel else 0)
+        elif op == 0x06:
+            self.wel = True
+        elif op == 0x01 and self.wel:
+            self.status_spi, self.wel = self.vbuf[b + 1], False
+        elif op == 0xC7 and self.wel and fl is not None and not self.status_spi & 0x0C:
+            fl[:] = b"\xff" * len(fl)
+            self.wel = False
+            self.log.append("apagou chip")
+        elif op == 0x20 and self.wel and fl is not None and not self.status_spi & 0x0C:
+            pos = (self.vbuf[b + 1] << 16) | (self.vbuf[b + 2] << 8)
+            fl[pos:pos + 0x1000] = b"\xff" * 0x1000
+            self.wel = False
+            self.log.append(f"apagou setor {pos:05X}")
+
+    def pacote_vendor(self, p: bytes) -> bytes:
+        if p[0] == 0x74 and self.vendor and self.flash is not None:
+            if not self.status_spi & 0x0C:
+                pos = p[3] * 0x10000 + p[4] * 0x100
+                for i, v in enumerate(p[6:6 + 256]):
+                    self.flash[pos + i] &= v
+            return bytes([0x74, p[1]])
+        if p[0] != 0x94 or not self.vendor:
+            return bytes([p[0], 0, 0xFF])
+        buf = bytearray(range(256))
+        buf[117:120] = b"\x00\x00\x00"
+        for i in range(16):
+            buf[127 + i] = self.chave[i] ^ i
+        r = bytearray(286)
+        for i, (ini, tam) in enumerate(((0, 58), (58, 58), (116, 58), (174, 58), (232, 24))):
+            r[i * 64] = 0x94
+            r[i * 64 + 2] = p[1]
+            r[i * 64 + 6:i * 64 + 6 + tam] = buf[ini:ini + tam]
+        return bytes(r)
+
+    # ATAPI com dados de saída
+    def _pede_dados(self, cdb: bytes, n: int) -> None:
+        self._saida_cdb, self._saida_n, self.entrada = cdb, n, b""
+        self.regs[REG_CONTADOR] = 0x00
+        self._status(ST_DRDY | ST_DRQ)
+
+    def escreve_dados(self, dados: bytes) -> None:
+        if self.esperando_cdb:
+            return super().escreve_dados(dados)
+        if not self._saida_n:
+            return
+        self.entrada += dados
+        if len(self.entrada) >= self._saida_n:
+            d, self._saida_n = self.entrada[:self._saida_n], 0
+            self._recebeu(self._saida_cdb, d)
+            if not self.saida and not self.regs[REG_COMANDO] & ST_ERR:
+                self._status(ST_DRDY)
+
+    def _executa(self, cdb: bytes) -> None:
+        if cdb[0] == 0x12 and cdb[5] == 0xC0:
+            self._entrega(self.inquiry[:cdb[4]])
+        elif cdb[0] == 0xFD and cdb[1:6] == b"\x0fPLDS":
+            self._pede_dados(cdb, cdb[8])
+        elif cdb[0] == 0x55:
+            self._pede_dados(cdb, cdb[8])
+        elif cdb[0] == 0x5A:
+            r = self.respostas.pop(cdb[2] & 0x3F, None)
+            if r is None:
+                self._erro()
+            else:
+                self._entrega(r[:cdb[8]])
+        else:
+            super()._executa(cdb)
+
+    def _recebeu(self, cdb: bytes, d: bytes) -> None:
+        from ..aes import cbc_cifra, cbc_decifra
+        from ..slim import COMMADORE, GENUINE, JUNGLE, deriva_sessao, mac_auth, senha_unlock
+        if cdb[0] == 0xFD and cdb[6] != 0x77 and not self.d5s and cdb[6] < 64 and cdb[6] % 8 == 0 \
+                and self.flash is not None:
+            # dump online: só funciona com o setor 0x3E000 na versão "online"
+            setor = bytes(self.flash[0x3E000:0x3F000])
+            if setor == b"\xff" * 0x1000:
+                self._erro()
+                return
+            pos = (cdb[6] // 16) * 0x10000 + ((cdb[6] >> 3) & 1) * 0x8000
+            self.dumps_online.append(setor)
+            self._entrega(bytes(self.flash[pos:pos + 0x8000]))
+            return
+        if cdb[0] == 0xFD:
+            self.destravado = (cdb[6] == (0 if self.d5s else 0x77)
+                               and d == senha_unlock(self.inquiry[96:112], self.d5s))
+            self.log.append(f"unlock {'ok' if self.destravado else 'RECUSADO'}")
+            return
+        pagina = d[8] & 0x3F
+        if pagina in (0x21, 0x23, 0x24):
+            a = cbc_decifra(JUNGLE, bytes(range(16)), d[10:26])
+            b = cbc_decifra(JUNGLE, d[10:26], d[26:42])
+            cmd = cbc_decifra(JUNGLE, d[26:42], d[42:58])
+            if a != JUNGLE or b != bytes(16):
+                return
+            if d[8] & 0x3F == 0x24 or pagina == 0x24:
+                dado = bytes(16)
+                pagina = 0x21
+            elif pagina == 0x21:
+                area, sec, off = cmd[5], cmd[6], cmd[7]
+                if area == 0 and sec >= 16 and self.flash is not None:
+                    pos = 0x3E000 + (sec - 16) * 256 + off
+                    dado = bytes(self.flash[pos:pos + 16])
+                elif area == 0 and self.flash is not None:
+                    pos = 0x2A000 + sec * 256 + off
+                    dado = bytes(self.flash[pos:pos + 16])
+                else:
+                    fonte = self.setor if area == 0 else self.area3
+                    dado = bytes(fonte[sec * 256 + off:sec * 256 + off + 16])
+            else:
+                i = cmd[14]
+                dado = self.hashes[i] if i < len(self.hashes) else bytes(16)
+            y = cbc_cifra(JUNGLE, bytes(16), dado)
+            p1 = cbc_cifra(JUNGLE, b"\xff" * 16, y)
+            r = bytearray(58)
+            r[10:26] = cbc_cifra(JUNGLE, bytes(range(16)), JUNGLE)
+            r[26:42] = cbc_cifra(JUNGLE, r[10:26], p1)
+            r[42:58] = cbc_cifra(JUNGLE, r[26:42], bytes(16))
+            self.respostas[pagina] = bytes(r)
+        elif pagina in (0x3B, 0x28):
+            iv = d[42:58]
+            if pagina == 0x3B:
+                ok = (cbc_decifra(self.chave, iv, d[10:26]) == JUNGLE
+                      and cbc_decifra(self.chave, d[10:26], d[26:42]) == COMMADORE)
+            else:
+                sess = deriva_sessao(self.chave, iv)
+                ok = (cbc_decifra(sess, iv, d[10:26]) == JUNGLE
+                      and cbc_decifra(sess, d[10:26], d[26:42]) == COMMADORE
+                      and deriva_sessao(sess, mac_auth(GENUINE, d[10:42])) == d[58:74])
+            r = bytearray(58)
+            if ok:
+                r[10:26] = cbc_cifra(JUNGLE, iv, bytes(16))
+                r[26:42] = cbc_cifra(JUNGLE, r[10:26], COMMADORE)
+            self.respostas[pagina] = bytes(r)
 
 
 # Mantido só para documentar quais registradores o simulador usa.

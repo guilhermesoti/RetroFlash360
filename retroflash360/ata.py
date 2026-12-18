@@ -107,6 +107,30 @@ class CanalATA:
         time.sleep(0.005)
         return self.le_pio(tamanho_resposta)
 
+    def pacote_saida(self, cdb: bytes, dados: bytes) -> None:
+        """Pacote ATAPI que MANDA dados ao leitor (MODE SELECT, Slim Unlock)."""
+        cdb = cdb.ljust(12, b"\x00")
+        self.espera(ST_BSY | ST_DRQ, 0)
+        self.p.escreve_reg(REG_DISPOSITIVO, self.dispositivo)
+        self.p.escreve_reg(REG_FEATURES, 0)
+        self.p.escreve_reg(REG_CONTADOR, 0)
+        self.p.escreve_reg(REG_LBA_MEIO, 0x00)
+        self.p.escreve_reg(REG_LBA_ALTO, 0x02)
+        self.p.escreve_reg(REG_COMANDO, 0xA0)
+        st = self.espera(ST_BSY, 0)
+        if st & ST_ERR:
+            raise ErroATA("Leitor recusou o PACKET", st, self.p.le_reg(REG_ERRO))
+        self.escreve_pio(cdb)
+        time.sleep(0.001)
+        st = self.espera(ST_BSY, 0)
+        if st & ST_ERR:
+            raise ErroATA(f"Comando ATAPI 0x{cdb[0]:02X} recusado", st, self.p.le_reg(REG_ERRO))
+        if dados and st & ST_DRQ:
+            self.escreve_pio(dados)
+        st = self.espera(ST_BSY, 0)
+        if st & ST_ERR:
+            raise ErroATA(f"Comando ATAPI 0x{cdb[0]:02X} falhou", st, self.p.le_reg(REG_ERRO))
+
     # -- comandos prontos ----------------------------------------------------
     def identify_packet(self) -> bytes:
         self.comando(0xA1)
