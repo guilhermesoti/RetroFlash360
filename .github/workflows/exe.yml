@@ -1,5 +1,11 @@
 name: Gerar RetroFlash360.exe
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   windows:
     runs-on: windows-latest
@@ -12,3 +18,12 @@ jobs:
       - run: python -m PyInstaller --noconfirm --clean RetroFlash360.spec
       - uses: actions/upload-artifact@v4
         with: { name: RetroFlash360, path: dist/RetroFlash360.exe }
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/RetroFlash360.exe \
+            --title "RetroFlash 360 $GITHUB_REF_NAME" \
+            --notes-file docs/NOVIDADES.md

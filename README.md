@@ -32,7 +32,7 @@ Lizard Toolbox **sem PortIO, sem Windows XP e sem driver antigo**.
 
 **Opção B, sem instalar nada:** suba esta pasta num repositório do GitHub (pode ser na
 organização portretrogames, privado). A ação `.github/workflows/exe.yml` gera o .exe sozinha;
-ele aparece em *Actions → (última execução) → Artifacts → RetroFlash360*.
+ele aparece em *Releases* do repositório (cada versão `vX.Y.Z` vira uma release com o .exe).
 
 Para testar sem gerar o .exe: `instalar.bat` e depois `iniciar.bat`.
 
