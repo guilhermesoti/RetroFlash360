@@ -222,3 +222,16 @@ def test_conferir_chave_pela_tela(tmp_path):
     assert api.conferir_chave()["confere"] is True
     api.chave_manual("00" * 16)
     assert api.conferir_chave()["confere"] is False
+
+
+def test_lite_on_reconhecido_sem_biblioteca_mostra_a_chave():
+    from retroflash360.casar import casa_ltu2
+    base = arq("firmware", "LTU2-1532-v1.0.bin")
+    fw = analisa(base)
+    assert (fw.familia, fw.modelo) == ("Lite-On LTU2", "LTU2 1532")
+    assert analisa(arq("firmware", "LTU2-0502-v1.0.bin")).modelo == "LTU2 0502"
+    chave = bytes(0x30 + 7 * i for i in range(16))
+    r = casa_ltu2(base, chave, os.urandom(9538), None)
+    img = r[0] if isinstance(r, tuple) else r
+    fw = analisa(img)                      # sem biblioteca, como no .exe recém-aberto
+    assert fw.chave == chave and fw.chave_situacao == "ok"

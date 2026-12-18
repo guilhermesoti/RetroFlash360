@@ -4,6 +4,12 @@ Baixe o **RetroFlash360.exe** abaixo e rode. Não precisa instalar nada (Windows
 Na primeira vez, se aparecer "O Windows protegeu o computador": *Mais informações → Executar assim mesmo*.
 Driver do X360USB PRO / PRO 2: Zadig → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** (uma vez só).
 
+### Novo na 0.6.1: chave aparece no Read mesmo sem a pasta de referência
+- Correção: no .exe recém-aberto (sem a pasta de firmwares escolhida em Opções), o Read de um Lite-On
+  (LTU2, LTU, DG-16D2S) não mostrava a DVD key. Agora o programa reconhece esses firmwares pelas assinaturas do
+  JungleFlasher, sem precisar da pasta. Conferido no dump real da LTU2 1532 gravada hoje: chave 611175D7… [ok].
+- A pasta de referência (Opções) continua servindo para o "Target automático".
+
 ### Novo na 0.6.0: SlimKey e Write de Lite-On Slim (DG-16D4S)
 - DVDKey 32 → **SlimKey**: lê a chave de um Lite-On Slim **stock** (DG-16D4S 9504/0272/0225/0401/1071 e
   DG-16D5S) **sem gravar nada no drive**. Faz o Unlock, a intro vendor, lê a chave, pede ao próprio drive que a

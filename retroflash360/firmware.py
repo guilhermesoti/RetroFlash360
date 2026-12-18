@@ -258,11 +258,66 @@ def _chave_d4s(img: bytes, fw: Firmware, rev: str) -> None:
                          f"({texto(img[0x1FF00:0x1FF14])}).")
 
 
+# Assinaturas do JungleFlasher (MD5 dos 256 bytes em 0x14000/0x14100) -> (família, modelo).
+# Assim o programa reconhece os Lite-On e acha a chave mesmo sem a pasta de referência.
+_LITEON_EMBUTIDO = {
+    (0x14100, "caf8493e38c9696294a35508bc5c1971"): ("Lite-On DG-16D2S (Phat)", "DG-16D2S 74850C"),
+    (0x14100, "d43e98ba3c7c4b7ecdfb9c2be1d7f12d"): ("Lite-On DG-16D2S (Phat)", "DG-16D2S 83850C"),
+    (0x14100, "95aab742d876bffb67b656bab6cac21a"): ("Lite-On DG-16D2S (Phat)", "DG-16D2S 83850C"),
+    (0x14100, "85388f02648d504025ddb7b538c10e14"): ("Lite-On DG-16D2S (Phat)", "DG-16D2S 83850C"),
+    (0x14100, "4765594cb9c1c3484788fd2c8ec02c8a"): ("Lite-On DG-16D2S (Phat)", "DG-16D2S 83850C"),
+    (0x14100, "ae2147029ba272aeb5fdd6b698557407"): ("Lite-On DG-16D2S (Phat)", "DG-16D2S 93450C"),
+    (0x14100, "95d816bde3f6a7b5715e0b9a3ca99ea2"): ("Lite-On DG-16D2S (Phat)", "DG-16D2S 02510C"),
+    (0x14000, "1c8ecccc9769c2aca67c977587f4d31d"): ("Lite-On LTU", "LTU 1175"),
+    (0x14000, "801cfc0fd530ff9ce39e521a44508299"): ("Lite-On LTU", "LTU 1532"),
+    (0x14000, "52ef65afb2ab387fc51e7a4b243f8d29"): ("Lite-On LTU", "LTU DL10N"),
+    (0x14000, "7a2df296b971fbb11268f41cb07ffb79"): ("Lite-On LTU", "LTU 0225"),
+    (0x14000, "ae5815e2c3d9e91f70534d98cce505bd"): ("Lite-On LTU", "LTU 0401"),
+    (0x14000, "cb39d888de0bcaffadc827961054732d"): ("Lite-On LTU", "LTU 1071"),
+    (0x14100, "88b41950d70ef636531d1f9c00c74f8c"): ("Lite-On LTU2", "LTU2 1175"),
+    (0x14100, "d75c199c02058d7a92ecdb63f4206c80"): ("Lite-On LTU2", "LTU2 1532"),
+    (0x14100, "7d22e93eaf9adf6dd093717745c1c3b4"): ("Lite-On LTU2", "LTU2 0272"),
+    (0x14100, "73a68216ba3c16e0e8cf20316557491b"): ("Lite-On LTU2", "LTU2 0225"),
+    (0x14100, "9fd6bb92d1e63cd6ded661e313729f07"): ("Lite-On LTU2", "LTU2 0401"),
+    (0x14100, "006ff3ddc1079178e6d31da749260199"): ("Lite-On LTU2", "LTU2 1071"),
+}
+
+
+def liteon_embutido(img: bytes) -> tuple[str, str] | None:
+    import hashlib
+    for off in (0x14100, 0x14000):
+        r = _LITEON_EMBUTIDO.get((off, hashlib.md5(img[off:off + 0x100]).hexdigest()))
+        if r is None:
+            continue
+        familia, modelo = r
+        if modelo == "LTU2 1175":                       # a mesma base serve 1175 e DL10N 0500/0502
+            modelo = {0x03: "LTU2 0500", 0x0B: "LTU2 0502"}.get(img[0x13930], modelo)
+        elif modelo == "LTU DL10N":
+            modelo = {0x5D: "LTU 0500", 0x55: "LTU 0502"}.get(img[0x1E430], modelo)
+        return familia, modelo
+    return None
+
+
 def _analisa_liteon(img: bytes, fw: Firmware, biblioteca) -> None:
     ref = biblioteca.liteon_por_assinatura(img) if biblioteca else None
     rev_d4s = slim.revisao_d4s(img)
     if ref is None and rev_d4s:
         _analisa_d4s_sem_biblioteca(img, fw, rev_d4s)
+        return
+    if ref is None and liteon_embutido(img):
+        fw.familia, fw.modelo = liteon_embutido(img)
+        setor = setor_chave_liteon(img)
+        if setor is None:
+            fw.chave_situacao = "não encontrada"
+            fw.avisos.append("Marca do setor de chave (0x1D000) desconhecida.")
+            return
+        fw.offset_chave, fw.chave_espalhada = setor, True
+        fw.chave = le_chave_espalhada(img, setor)
+        fw.versao = ("v1.0 (reconhecido pela assinatura do JungleFlasher)" if "LTU" in fw.familia
+                     else "Stock (reconhecido pela assinatura do JungleFlasher)")
+        if fw.familia == "Lite-On LTU":
+            fw.chave_situacao = "criptografada"
+            fw.avisos.append("LTU v1: a chave fica codificada em 0x1EFF0 (decodificação ainda não implementada).")
         return
     if ref is None:
         fw.familia = "Lite-On (imagem embaralhada)"
