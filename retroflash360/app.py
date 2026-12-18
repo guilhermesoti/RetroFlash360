@@ -19,7 +19,7 @@ from . import __version__
 from .biblioteca import Biblioteca
 from .casar import casa_chave, casa_ltu2
 from .firmware import analisa, strings_identidade
-from .keyvault import extrai_dvd_key, le_cpu_key
+from .keyvault import extrai_dvd_key, le_cpu_key, osig_do_kv
 from .util import hexa
 
 CONFIG = Path.home() / ".retroflash360.json"
@@ -322,12 +322,17 @@ class Api:
                 raise ValueError(f"Não achei key.bin e C-R.bin em {p} (pasta Extracts-<serial> do J-Runner).")
             chave = arq_chave.read_bytes()[:16]
             kv = p / "KV_dec.bin"
+            base, osig = self.source.img, None
             if kv.exists():
-                res = extrai_dvd_key(kv.read_bytes())
+                kv_dec = kv.read_bytes()
+                res = extrai_dvd_key(kv_dec)
                 if res.dvd_key != chave:
                     raise ValueError("key.bin não bate com o KV_dec.bin da mesma pasta. Confira os arquivos.")
                 self._log(f"Chave conferida com o KV do console {res.serial_console}.", "ok")
-            nova, fw = casa_ltu2(self.source.img, chave, arq_cr.read_bytes(), self.bib)
+                osig = osig_do_kv(kv_dec)
+            if osig:
+                base = self._base_ltu2_para(osig) or base
+            nova, fw = casa_ltu2(base, chave, arq_cr.read_bytes(), self.bib)
             nome = f"keycr_{p.name}.bin"
             self.target.carrega(nome, nova, self.bib)
             self.target.spoofado = True
@@ -336,6 +341,30 @@ class Api:
             self._log(f"Key C/R pronto: chave {hexa(chave)} + C-R.bin de {p.name} no Target.", "ok")
             return {}
         return self._seguro(f)
+
+    def _base_ltu2_para(self, osig: str) -> bytes | None:
+        """Base LTU2 do mesmo modelo do leitor original (Osig do KV), se a placa não tiver dados próprios."""
+        from .casar import CR_OFFSET, CR_TAMANHO
+        from .firmware import LITEON_POSICOES_CHAVE
+        self._log(f"Leitor original do console (Osig no KV): {osig}", "info")
+        versao = osig.split()[-1]
+        if self.bib is None:
+            return None
+        cand = [(n, i) for f, m, n, i in self.bib._stocks if f == "Lite-On LTU2" and m == f"LTU2 {versao}"]
+        if not cand:
+            self._log(f"Não há LTU2-{versao} na biblioteca: a placa continua como {self.source.fw.modelo}.", "aviso")
+            return None
+        nome, img = cand[0]
+        if self.source.fw.modelo == f"LTU2 {versao}":
+            return None                                   # já é o modelo certo: usa o próprio backup
+        atual = [i for f, m, n, i in self.bib._stocks if f == "Lite-On LTU2" and m == self.source.fw.modelo]
+        ignorar = set(range(CR_OFFSET, CR_OFFSET + CR_TAMANHO)) | {
+            self.source.fw.offset_chave + q for q in LITEON_POSICOES_CHAVE}
+        if not atual or any(a != b for k, (a, b) in enumerate(zip(atual[0], self.source.img)) if k not in ignorar):
+            self._log("A placa tem dados próprios no firmware: mantenho a base atual (não troco o modelo).", "aviso")
+            return None
+        self._log(f"Base trocada para {nome}: a placa vai se apresentar como {osig}.", "ok")
+        return img
 
     def salvar_target(self) -> dict:
         def f():

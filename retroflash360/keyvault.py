@@ -123,3 +123,15 @@ def extrai_dvd_key(dados: bytes, cpu_key: bytes | None = None) -> ResultadoKV:
     if res.serial_console is None:
         raise ErroKV("O KV não descriptografou direito: confira a CPU key (não é deste console?).")
     return res
+
+
+OFFSET_OSIG = 0xC8A        # cópia do INQUIRY do leitor original (05 80 00 32 ... "PLDS    DG-16D5S        1532")
+
+
+def osig_do_kv(kv_dec: bytes) -> str | None:
+    """Identificação do leitor original do console, guardada no KV (ex.: 'PLDS    DG-16D5S        1532')."""
+    q = kv_dec[OFFSET_OSIG:OFFSET_OSIG + 36]
+    if len(q) < 36 or q[0] != 0x05 or q[1] != 0x80 or q[3] != 0x32:
+        return None
+    texto = q[8:36].split(b"\x00")[0].decode("ascii", "replace").rstrip()
+    return texto or None

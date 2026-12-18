@@ -4,6 +4,14 @@ Baixe o **RetroFlash360.exe** abaixo e rode. Não precisa instalar nada (Windows
 Na primeira vez, se aparecer "O Windows protegeu o computador": *Mais informações → Executar assim mesmo*.
 Driver do X360USB PRO / PRO 2: Zadig → **X360USB PRO 64** (`11D4 8333`) → **WinUSB** (uma vez só).
 
+### Novo na 0.5.1: a placa fica igual ao leitor original do console
+- O Key C/R lê no KV do console a identificação do leitor original (Osig, ex.: `PLDS DG-16D5S 1532`) e escolhe
+  a base LTU2 do mesmo modelo na pasta `JungleFlasher\firmware`. Só troca a base se o backup da placa não tiver
+  dados próprios (no teste, o dump era idêntico ao LTU2-0500 do pacote fora C/R e chave).
+- Testado no X360USB PRO2: LTU2 azul gravada com LTU2-1532 + C/R + chave do console 064241424343; depois de
+  religar, o drive responde **PLDS DG-16D5S 1532**, igual ao leitor original do console.
+- Correção: "Detectar leitor" aceitava só status diferente de 0x00; um leitor ATAPI recém-ligado responde 0x00.
+
 ### Novo na 0.5.0: Key C/R (LTU2), casar a placa com outro console
 - FirmwareTool 32 → **Key C/R (LTU2)…**: escolha a pasta `Extracts-<serial>` do J-Runner (`key.bin` + `C-R.bin`).
   A base é o **backup da própria placa** (Read), então só mudam a área de C/R (0x2D900) e os 16 bytes da chave.

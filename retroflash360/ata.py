@@ -163,9 +163,14 @@ def detecta(porta: PortaATA) -> InfoLeitor:
         st = canal.status()
     except ErroTransporte:
         raise
-    if st in (0x00, 0x7F, 0xFF):
+    if st in (0x7F, 0xFF):
         raise ErroATA("Nenhum leitor respondendo: confira o cabo SATA e a alimentação do leitor", st)
-    ident = canal.identify_packet()
+    try:
+        ident = canal.identify_packet()      # 0x00 é normal num leitor ATAPI recém-ligado
+    except ErroATA:
+        if st == 0x00:
+            raise ErroATA("Nenhum leitor respondendo: confira o cabo SATA e a alimentação do leitor", st)
+        raise
     inq = canal.inquiry()
     modelo = texto(troca_pares(ident[54:94]))
     produto = texto(inq[16:32])

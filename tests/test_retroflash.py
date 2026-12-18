@@ -405,3 +405,23 @@ def test_key_cr_pela_tela_grava_e_confere_kv(tmp_path):
     assert analisa(bytes(leitor.flash), api.bib).chave == chave
     (extr / "key.bin").write_bytes(CHAVE_TESTE)                 # key.bin trocado: tem de recusar
     assert not _chama(api.key_cr, str(extr))["ok"]
+
+
+def test_osig_do_kv_e_key_cr_escolhe_base_do_modelo_original(tmp_path):
+    from retroflash360.app import Api
+    from retroflash360.keyvault import osig_do_kv
+    kv = bytearray(arq(EXTRATO.name, "KV_dec.bin"))
+    assert osig_do_kv(bytes(kv)) == "PLDS    DG-16D5S        1175"
+    flash, leitor, porta, ck3i, _ = _ltu2_simulado()          # placa LTU2 0500
+    extr = tmp_path / "Extracts-x"
+    extr.mkdir()
+    (extr / "key.bin").write_bytes(bytes(kv[0x100:0x110]))
+    (extr / "C-R.bin").write_bytes(b"\x33" * 9538)
+    (extr / "KV_dec.bin").write_bytes(bytes(kv))
+    api = Api()
+    api.bib, api.cfg = Biblioteca.da_pasta(JF / "firmware"), {"pasta_trabalho": str(tmp_path / "s")}
+    api.fabrica_porta, api.fabrica_ck3i = porta, ck3i
+    assert _chama(api.mtk_ler)["ok"]
+    r = _chama(api.key_cr, str(extr))
+    assert r["ok"], r.get("erro")
+    assert r["estado"]["target"]["modelo"] == "LTU2 1175"     # mesmo modelo do leitor original
